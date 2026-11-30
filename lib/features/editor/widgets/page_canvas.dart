@@ -28,6 +28,7 @@ class PageCanvas extends StatelessWidget {
     this.onCoverElementChanged,
     this.onCoverElementTap,
     this.onCoverNameChanged,
+    this.onTextBoxChanged,
   });
 
   final PageTemplate template;
@@ -40,6 +41,7 @@ class PageCanvas extends StatelessWidget {
   final void Function(CoverElement e)? onCoverElementChanged;
   final VoidCallback? onCoverElementTap;
   final ValueChanged<NamePos>? onCoverNameChanged;
+  final void Function(String slotId, TextBox box)? onTextBoxChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -84,13 +86,54 @@ class PageCanvas extends StatelessWidget {
                 if (template.isCover &&
                     t.kind == TextKind.childName &&
                     draft.cover.childName.trim().isNotEmpty)
-                  _CoverNameView(
+                  _FreeTextBox(
                     slot: t,
                     k: k,
                     size: size,
-                    cover: draft.cover,
+                    pos: (
+                      dx: draft.cover.namePos.dx,
+                      dy: draft.cover.namePos.dy,
+                      scale: draft.cover.namePos.scale,
+                      rot: draft.cover.namePos.rot,
+                    ),
                     interactive: interactive && onCoverNameChanged != null,
-                    onChanged: onCoverNameChanged,
+                    onChanged: onCoverNameChanged == null
+                        ? null
+                        : (p) => onCoverNameChanged!(
+                            NamePos(dx: p.dx, dy: p.dy, scale: p.scale, rot: p.rot)),
+                    builder: (scale) => FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        draft.cover.childName.trim(),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: draft.cover.font,
+                          fontSize: t.fontSizeMm * k * scale,
+                          height: 1.25,
+                          color: Color(draft.cover.color),
+                        ),
+                      ),
+                    ),
+                  )
+                else if (t.kind == TextKind.memory && (draft.texts[t.id] ?? '').isNotEmpty)
+                  _FreeTextBox(
+                    slot: t,
+                    k: k,
+                    size: size,
+                    pos: (
+                      dx: draft.textBox(t.id).dx,
+                      dy: draft.textBox(t.id).dy,
+                      scale: draft.textBox(t.id).scale,
+                      rot: draft.textBox(t.id).rot,
+                    ),
+                    interactive: interactive && onTextBoxChanged != null,
+                    onTap: interactive && onTextTap != null ? () => onTextTap!(t) : null,
+                    onChanged: onTextBoxChanged == null
+                        ? null
+                        : (p) => onTextBoxChanged!(
+                            t.id,
+                            draft.textBox(t.id).copyWith(dx: p.dx, dy: p.dy, scale: p.scale, rot: p.rot)),
+                    builder: (scale) => memoryText(t, k, draft.texts[t.id]!, draft.textBox(t.id).font, scale),
                   )
                 else
                   _positioned(k, t.x, t.y, t.w, t.h, t.rotation, _textSlot(t, k)),
@@ -150,23 +193,23 @@ class PageCanvas extends StatelessWidget {
           ? _Hint(label: 'نص مطبوع (اختياري)', k: k, onTap: tap, icon: Icons.edit_note_rounded)
           : const SizedBox.shrink();
     }
-    return GestureDetector(
-      onTap: tap,
-      child: Text(
-        text,
-        maxLines: t.lines,
-        overflow: TextOverflow.ellipsis,
-        textAlign: TextAlign.start,
-        style: TextStyle(
-          fontFamily: NFonts.naskh,
-          fontSize: t.fontSizeMm * k,
-          height: t.h / t.lines / t.fontSizeMm,
-          color: NColors.ink,
-        ),
-      ),
-    );
+    return GestureDetector(onTap: tap, child: memoryText(t, k, text, null, 1));
   }
 }
+
+/// A printed memory text inside its (possibly scaled) box. Mirrored in print_export.dart.
+Widget memoryText(TextSlot t, double k, String text, String? font, double scale) => Text(
+      text,
+      maxLines: t.lines,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.start,
+      style: TextStyle(
+        fontFamily: font ?? NFonts.naskh,
+        fontSize: t.fontSizeMm * k * scale,
+        height: t.h / t.lines / t.fontSizeMm,
+        color: NColors.ink,
+      ),
+    );
 
 class _Hint extends StatelessWidget {
   const _Hint({required this.label, required this.k, this.onTap, this.icon});
@@ -244,12 +287,18 @@ class _PhotoSlotViewState extends ConsumerState<_PhotoSlotView> {
     final photo = widget.photo;
     if (photo == null) return p;
     final s = _slotPx;
-    final base = math.max(s.width / photo.width, s.height / photo.height);
+    final (pw, ph) = _dims(photo, p.rot);
+    final base = math.max(s.width / pw, s.height / ph);
     final scale = p.scale.clamp(1.0, 4.0);
-    final dw = photo.width * base * scale, dh = photo.height * base * scale;
+    final dw = pw * base * scale, dh = ph * base * scale;
     final mx = (dw - s.width) / 2 / s.width, my = (dh - s.height) / 2 / s.height;
     return p.copyWith(scale: scale, dx: p.dx.clamp(-mx, mx), dy: p.dy.clamp(-my, my));
   }
+
+  /// Photo size as shown, after quarter turns.
+  static (double, double) _dims(PhotoRef photo, int rot) => rot.isOdd
+      ? (photo.height.toDouble(), photo.width.toDouble())
+      : (photo.width.toDouble(), photo.height.toDouble());
 
   bool get _editable => widget.interactive && widget.selected && widget.placement != null;
 
@@ -269,9 +318,9 @@ class _PhotoSlotViewState extends ConsumerState<_PhotoSlotView> {
       content = widget.interactive ? _empty(s) : const SizedBox.expand();
     } else {
       final bytes = ref.watch(photoPreviewProvider(p.photoId)).value;
-      final photo = widget.photo!;
-      final base = math.max(s.width / photo.width, s.height / photo.height);
-      final dw = photo.width * base * p.scale, dh = photo.height * base * p.scale;
+      final (pw, ph) = _dims(widget.photo!, p.rot);
+      final base = math.max(s.width / pw, s.height / ph);
+      final dw = pw * base * p.scale, dh = ph * base * p.scale;
       content = Stack(
         clipBehavior: Clip.none,
         children: [
@@ -282,7 +331,10 @@ class _PhotoSlotViewState extends ConsumerState<_PhotoSlotView> {
             height: dh,
             child: bytes == null
                 ? const ColoredBox(color: NColors.surfaceAlt)
-                : Image.memory(bytes, fit: BoxFit.fill, gaplessPlayback: true),
+                : RotatedBox(
+                    quarterTurns: p.rot,
+                    child: Image.memory(bytes, fit: BoxFit.fill, gaplessPlayback: true),
+                  ),
           ),
         ],
       );
@@ -473,65 +525,66 @@ class _CoverElementViewState extends ConsumerState<_CoverElementView> {
   }
 }
 
-/// The child's name on the cover: drag to move, pinch (or mouse wheel) to resize.
-class _CoverNameView extends StatefulWidget {
-  const _CoverNameView({
+/// Position of a free text box: centre offset (fractions of the page),
+/// size multiplier and extra rotation in radians.
+typedef BoxPos = ({double dx, double dy, double scale, double rot});
+
+/// A text that starts in its template box and can be dragged, pinched
+/// (size), twisted (rotation) or wheel-zoomed. Used for the cover name and
+/// the printed memory texts.
+class _FreeTextBox extends StatefulWidget {
+  const _FreeTextBox({
     required this.slot,
     required this.k,
     required this.size,
-    required this.cover,
+    required this.pos,
     required this.interactive,
+    required this.builder,
     this.onChanged,
+    this.onTap,
   });
 
   final TextSlot slot;
   final double k;
   final Size size;
-  final CoverDesign cover;
+  final BoxPos pos;
   final bool interactive;
-  final ValueChanged<NamePos>? onChanged;
+  final Widget Function(double scale) builder;
+  final ValueChanged<BoxPos>? onChanged;
+  final VoidCallback? onTap;
 
   @override
-  State<_CoverNameView> createState() => _CoverNameViewState();
+  State<_FreeTextBox> createState() => _FreeTextBoxState();
 }
 
-class _CoverNameViewState extends State<_CoverNameView> {
-  NamePos? _live, _start;
+class _FreeTextBoxState extends State<_FreeTextBox> {
+  BoxPos? _live, _start;
   Offset _startFocal = Offset.zero;
 
-  NamePos _clamp(NamePos p) {
+  BoxPos _clamp(BoxPos p) {
     final t = widget.slot, sz = widget.size, k = widget.k;
     final cx0 = (t.x + t.w / 2) * k / sz.width, cy0 = (t.y + t.h / 2) * k / sz.height;
-    return NamePos(
+    var r = p.rot % (2 * math.pi);
+    if (r > math.pi) r -= 2 * math.pi;
+    return (
       dx: p.dx.clamp(-cx0, 1 - cx0),
       dy: p.dy.clamp(-cy0, 1 - cy0),
       scale: p.scale.clamp(NamePos.minScale, NamePos.maxScale),
+      rot: r,
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final t = widget.slot, k = widget.k, sz = widget.size, cover = widget.cover;
-    final np = _live ?? cover.namePos;
+    final t = widget.slot, k = widget.k, sz = widget.size;
+    final np = _live ?? widget.pos;
     final w = t.w * k * np.scale, h = t.h * k * np.scale;
     final cx = (t.x + t.w / 2) * k + np.dx * sz.width;
     final cy = (t.y + t.h / 2) * k + np.dy * sz.height;
 
-    Widget text = FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Text(
-        cover.childName.trim(),
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontFamily: cover.font,
-          fontSize: t.fontSizeMm * k * np.scale,
-          height: 1.25,
-          color: Color(cover.color),
-        ),
-      ),
-    );
+    Widget box = widget.builder(np.scale);
     if (widget.interactive) {
-      text = DecoratedBox(
+      box = DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
           borderRadius: const BorderRadius.all(Radius.circular(6)),
@@ -539,29 +592,36 @@ class _CoverNameViewState extends State<_CoverNameView> {
               color: _live != null ? NColors.sage : NColors.sage.withValues(alpha: .45),
               width: _live != null ? 2 : 1),
         ),
-        child: text,
+        child: box,
       );
-      text = Listener(
+      box = Listener(
         onPointerSignal: (e) {
           if (e is! PointerScrollEvent) return;
-          final p = cover.namePos;
-          widget.onChanged?.call(_clamp(p.copyWith(scale: p.scale * (e.scrollDelta.dy > 0 ? .95 : 1.05))));
+          final p = widget.pos;
+          widget.onChanged?.call(_clamp((
+            dx: p.dx,
+            dy: p.dy,
+            scale: p.scale * (e.scrollDelta.dy > 0 ? .95 : 1.05),
+            rot: p.rot,
+          )));
         },
         child: MouseRegion(
           cursor: SystemMouseCursors.move,
           child: Manipulator(
+            onTap: widget.onTap,
             onStart: (d) {
-              _start = cover.namePos;
+              _start = widget.pos;
               _startFocal = d.focalPoint;
             },
             onUpdate: (d) {
               final st = _start;
               if (st == null) return;
               final delta = d.focalPoint - _startFocal;
-              setState(() => _live = _clamp(st.copyWith(
+              setState(() => _live = _clamp((
                     dx: st.dx + delta.dx / sz.width,
                     dy: st.dy + delta.dy / sz.height,
                     scale: st.scale * d.scale,
+                    rot: st.rot + d.rotation,
                   )));
             },
             onEnd: () {
@@ -571,17 +631,18 @@ class _CoverNameViewState extends State<_CoverNameView> {
                 _start = null;
               });
             },
-            child: text,
+            child: box,
           ),
         ),
       );
     }
+    final angle = _rad(t.rotation) + np.rot;
     return Positioned(
       left: cx - w / 2,
       top: cy - h / 2,
       width: w,
       height: h,
-      child: t.rotation == 0 ? text : Transform.rotate(angle: _rad(t.rotation), child: text),
+      child: angle == 0 ? box : Transform.rotate(angle: angle, child: box),
     );
   }
 }

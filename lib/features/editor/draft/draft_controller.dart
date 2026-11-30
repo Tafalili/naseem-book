@@ -121,6 +121,9 @@ class DraftController extends Notifier<DraftState> {
 
   Future<void> updateCover(CoverDesign cover) => _save(_d.copyWith(cover: cover));
 
+  Future<void> updateTextBox(String slotId, TextBox box) => _save(_d.copyWith(
+      textBoxes: {..._d.textBoxes}..[slotId] = box));
+
   /// After a successful order: drop the local draft and its photos.
   Future<void> discard(String bookId) async {
     final prefs = await SharedPreferences.getInstance();

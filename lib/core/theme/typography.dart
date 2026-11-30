@@ -13,6 +13,14 @@ abstract final class NFonts {
 
   /// Fonts offered to customers for printed text (mirrors app_settings.enabled_fonts).
   static const printable = [naskh, ruqaa, display];
+
+  /// Fonts a customer can pick for the cover name and printed texts (family, label).
+  static const choices = <(String, String)>[
+    (naskh, 'نسخ'),
+    (ruqaa, 'رقعة'),
+    (display, 'كوفي'),
+    (playful, 'مرح'),
+  ];
 }
 
 TextTheme buildTextTheme() {
