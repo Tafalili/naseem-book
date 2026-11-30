@@ -20,6 +20,9 @@ import 'widgets/page_canvas.dart';
 import 'widgets/photo_tray.dart';
 import '../../core/theme/lazy_fonts.dart';
 
+/// Room around the editor page for text handles that reach past its edge.
+const double _handleRoom = 22;
+
 class EditorPage extends ConsumerStatefulWidget {
   const EditorPage({super.key, required this.book});
   final String book; // book id: the product slug, or slug~suffix for another child
@@ -209,7 +212,7 @@ class _EditorBody extends ConsumerWidget {
                     ),
                     const Icon(Icons.rotate_right_rounded, size: 20, color: NColors.inkMuted),
                   ]),
-                  Text('بعد الحفظ تقدرين تسحبين النص على الصفحة، وتكبّرينه وتدوّرينه بإصبعين.',
+                  Text('بعد الحفظ اسحبي النص لأي مكان، ومن النقاط بالزوايا كبّريه، ومن علامة ↻ تحت دوّريه.',
                       style: Theme.of(ctx).textTheme.bodySmall),
                   if (box.scale != 1 || box.rot != 0 || box.dx != 0 || box.dy != 0)
                     Align(
@@ -235,6 +238,8 @@ class _EditorBody extends ConsumerWidget {
       final n = ref.read(draftProvider.notifier);
       await n.setText(t.id, result.$1);
       await n.updateTextBox(t.id, result.$2);
+      // Show the handles right away so the text can be moved.
+      if (result.$1.trim().isNotEmpty) onSelect(t.id);
     }
   }
 
@@ -251,12 +256,15 @@ class _EditorBody extends ConsumerWidget {
       selectedSlotId: selected,
       onSlotTap: (s) => _onSlotTap(context, ref, s),
       onTextTap: (t) => _editText(context, ref, t),
+      onTextSelect: (t) => onSelect(t.id),
       onPlacementChanged: (id, p) => ref.read(draftProvider.notifier).updatePlacement(id, p),
       onCoverElementChanged: (e) =>
           ref.read(draftProvider.notifier).updateCover(draft.cover.copyWith(element: e)),
       onCoverNameChanged: (np) =>
           ref.read(draftProvider.notifier).updateCover(draft.cover.copyWith(namePos: np)),
       onTextBoxChanged: (id, box) => ref.read(draftProvider.notifier).updateTextBox(id, box),
+      margin: _handleRoom,
+      pageShadow: wide ? NShadow.lifted : NShadow.soft,
     );
 
     final panel = page.isCover
@@ -332,12 +340,7 @@ class _EditorBody extends ConsumerWidget {
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsets.all(NSpace.lg),
-                          child: Center(
-                            child: Container(
-                              decoration: const BoxDecoration(boxShadow: NShadow.lifted),
-                              child: canvas,
-                            ),
-                          ),
+                          child: Center(child: canvas),
                         ),
                       ),
                       nav,
@@ -370,21 +373,19 @@ class _EditorBody extends ConsumerWidget {
         const Divider(height: 1, color: NColors.line),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(NSpace.md),
+            // The canvas brings its own margin (room for the text handles).
+            padding: const EdgeInsets.only(bottom: NSpace.md),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 520),
-                    child: Container(
-                      decoration: const BoxDecoration(boxShadow: NShadow.soft),
-                      child: canvas,
-                    ),
+                    constraints: const BoxConstraints(maxWidth: 520 + 2 * _handleRoom),
+                    child: canvas,
                   ),
                 ),
-                const SizedBox(height: NSpace.lg),
-                panel,
+                const SizedBox(height: NSpace.sm),
+                Padding(padding: const EdgeInsets.symmetric(horizontal: NSpace.md), child: panel),
               ],
             ),
           ),
