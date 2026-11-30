@@ -104,14 +104,24 @@ Map<String, dynamic> _bookPayload(CartBook b, Map<String, String> paths) {
             'scale': draft.placements[s.id]!.scale,
             'dx': draft.placements[s.id]!.dx,
             'dy': draft.placements[s.id]!.dy,
+            if (draft.placements[s.id]!.rot != 0) 'rot': draft.placements[s.id]!.rot,
           },
     };
     final texts = <String, dynamic>{
       for (final t in p.textSlots)
         if (t.kind == TextKind.memory && (draft.texts[t.id] ?? '').trim().isNotEmpty) t.id: draft.texts[t.id]!.trim(),
     };
+    final styles = <String, dynamic>{
+      for (final id in texts.keys)
+        if (!draft.textBox(id).isDefault) id: draft.textBox(id).toJson(),
+    };
     if (slots.isNotEmpty || texts.isNotEmpty) {
-      pagePayload.add({'page_number': p.pageNumber, 'slots': slots, 'texts': texts});
+      pagePayload.add({
+        'page_number': p.pageNumber,
+        'slots': slots,
+        'texts': texts,
+        if (styles.isNotEmpty) 'styles': styles,
+      });
     }
   }
   final c = draft.cover;

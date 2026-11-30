@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format/money.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/theme/typography.dart';
 import '../../data/models/page_template.dart';
 import '../../data/models/product.dart';
 import '../../data/models/public_settings.dart';
@@ -142,39 +145,97 @@ class _EditorBody extends ConsumerWidget {
   Future<void> _editText(BuildContext context, WidgetRef ref, TextSlot t) async {
     final price = textPrice;
     final c = TextEditingController(text: draft.texts[t.id] ?? '');
-    final result = await showDialog<String>(
+    var box = draft.textBox(t.id);
+    final result = await showDialog<(String, TextBox)>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('نص مطبوع'),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'اختياري تماماً. إن تركتِه فارغاً تبقى الأسطر لتكتبي عليها بخط يدك.'
-                '${price > 0 ? '\nالنص المطبوع إضافة بسعر ${formatIqd(price)} للكتاب.' : ''}',
-                style: Theme.of(ctx).textTheme.bodySmall,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('نص مطبوع'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'اختياري تماماً. إن تركتِه فارغاً تبقى الأسطر لتكتبي عليها بخط يدك.'
+                    '${price > 0 ? '\nالنص المطبوع إضافة بسعر ${formatIqd(price)} للكتاب.' : ''}',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: NSpace.md),
+                  TextField(
+                    controller: c,
+                    autofocus: true,
+                    maxLines: t.lines,
+                    maxLength: t.lines * 70,
+                    style: TextStyle(fontFamily: box.font ?? NFonts.naskh, fontSize: 18),
+                    decoration: const InputDecoration(hintText: 'اكتبي هنا...'),
+                  ),
+                  Text('الخط', style: Theme.of(ctx).textTheme.labelLarge),
+                  const SizedBox(height: NSpace.xs),
+                  Wrap(spacing: NSpace.sm, runSpacing: NSpace.sm, children: [
+                    for (final (family, label) in NFonts.choices)
+                      ChoiceChip(
+                        selected: (box.font ?? NFonts.naskh) == family,
+                        onSelected: (_) => setD(() => box = box.copyWith(font: family)),
+                        label: Text(label, style: TextStyle(fontFamily: family, fontSize: 17)),
+                      ),
+                  ]),
+                  const SizedBox(height: NSpace.md),
+                  Text('الحجم', style: Theme.of(ctx).textTheme.labelLarge),
+                  Row(children: [
+                    const Icon(Icons.text_decrease_rounded, size: 20, color: NColors.inkMuted),
+                    Expanded(
+                      child: Slider(
+                        min: TextBox.minScale,
+                        max: TextBox.maxScale,
+                        value: box.scale.clamp(TextBox.minScale, TextBox.maxScale),
+                        onChanged: (v) => setD(() => box = box.copyWith(scale: v)),
+                      ),
+                    ),
+                    const Icon(Icons.text_increase_rounded, size: 20, color: NColors.inkMuted),
+                  ]),
+                  Text('الاتجاه', style: Theme.of(ctx).textTheme.labelLarge),
+                  Row(children: [
+                    const Icon(Icons.rotate_left_rounded, size: 20, color: NColors.inkMuted),
+                    Expanded(
+                      child: Slider(
+                        min: -math.pi,
+                        max: math.pi,
+                        value: box.rot.clamp(-math.pi, math.pi),
+                        onChanged: (v) => setD(() => box = box.copyWith(rot: v)),
+                      ),
+                    ),
+                    const Icon(Icons.rotate_right_rounded, size: 20, color: NColors.inkMuted),
+                  ]),
+                  Text('بعد الحفظ تقدرين تسحبين النص على الصفحة، وتكبّرينه وتدوّرينه بإصبعين.',
+                      style: Theme.of(ctx).textTheme.bodySmall),
+                  if (box.scale != 1 || box.rot != 0 || box.dx != 0 || box.dy != 0)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () => setD(() => box = box.resetPlacement()),
+                        icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                        label: const Text('إرجاع النص لمكانه وحجمه الأصلي'),
+                      ),
+                    ),
+                ],
               ),
-              const SizedBox(height: NSpace.md),
-              TextField(
-                controller: c,
-                autofocus: true,
-                maxLines: t.lines,
-                maxLength: t.lines * 70,
-                decoration: const InputDecoration(hintText: 'اكتبي هنا...'),
-              ),
-            ],
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, ('', box)), child: const Text('مسح')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, (c.text, box)), child: const Text('حفظ')),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('مسح')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('حفظ')),
-        ],
       ),
     );
-    if (result != null) await ref.read(draftProvider.notifier).setText(t.id, result);
+    if (result != null) {
+      final n = ref.read(draftProvider.notifier);
+      await n.setText(t.id, result.$1);
+      await n.updateTextBox(t.id, result.$2);
+    }
   }
 
   @override
@@ -195,6 +256,7 @@ class _EditorBody extends ConsumerWidget {
           ref.read(draftProvider.notifier).updateCover(draft.cover.copyWith(element: e)),
       onCoverNameChanged: (np) =>
           ref.read(draftProvider.notifier).updateCover(draft.cover.copyWith(namePos: np)),
+      onTextBoxChanged: (id, box) => ref.read(draftProvider.notifier).updateTextBox(id, box),
     );
 
     final panel = page.isCover
@@ -214,6 +276,12 @@ class _EditorBody extends ConsumerWidget {
             onClear: (id) {
               ref.read(draftProvider.notifier).clearSlot(id);
               onSelect(null);
+            },
+            onRotate: (id) {
+              final p = draft.placements[id];
+              if (p != null) {
+                ref.read(draftProvider.notifier).updatePlacement(id, p.copyWith(rot: p.rot + 1, dx: 0, dy: 0));
+              }
             },
             onZoom: (id, z) {
               final p = draft.placements[id];
@@ -512,6 +580,7 @@ class _PagePanel extends StatelessWidget {
     required this.onClear,
     required this.onReset,
     required this.onZoom,
+    required this.onRotate,
   });
 
   final PageTemplate page;
@@ -521,6 +590,7 @@ class _PagePanel extends StatelessWidget {
   final VoidCallback onAutoFill;
   final ValueChanged<String> onClear, onReset;
   final void Function(String slotId, double zoom) onZoom;
+  final ValueChanged<String> onRotate;
 
   @override
   Widget build(BuildContext context) {
@@ -553,6 +623,11 @@ class _PagePanel extends StatelessWidget {
             const Icon(Icons.zoom_in_rounded, size: 20, color: NColors.inkMuted),
           ]),
           Wrap(spacing: NSpace.sm, runSpacing: NSpace.sm, children: [
+            OutlinedButton.icon(
+              onPressed: () => onRotate(sel.id),
+              icon: const Icon(Icons.rotate_90_degrees_cw_outlined, size: 18),
+              label: const Text('تدوير الصورة'),
+            ),
             OutlinedButton.icon(
               onPressed: () => onReset(sel.id),
               icon: const Icon(Icons.fit_screen_outlined, size: 18),

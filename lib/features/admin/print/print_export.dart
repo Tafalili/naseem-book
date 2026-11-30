@@ -70,11 +70,12 @@ Future<ui.Image> renderSheet(PrintBook pb, PageTemplate t) async {
 
   final page = pb.book.pages.where((p) => p.pageNumber == t.pageNumber).firstOrNull;
 
-  void inBox(double x, double y, double bw, double bh, double rot, void Function(double sw, double sh) draw) {
+  void inBox(double x, double y, double bw, double bh, double rot, void Function(double sw, double sh) draw,
+      {double extraRad = 0}) {
     final sw = bw * k, sh = bh * k;
     c.save();
     c.translate((x + bw / 2) * k, (y + bh / 2) * k);
-    if (rot != 0) c.rotate(_rad(rot));
+    if (rot != 0 || extraRad != 0) c.rotate(_rad(rot) + extraRad);
     c.translate(-sw / 2, -sh / 2);
     draw(sw, sh);
     c.restore();
@@ -85,7 +86,7 @@ Future<ui.Image> renderSheet(PrintBook pb, PageTemplate t) async {
     final path = page?.slots[s.id];
     final img = path == null ? null : pb.photos[path];
     if (img == null) continue;
-    final tr = page!.transforms[s.id] ?? (scale: 1.0, dx: 0.0, dy: 0.0);
+    final tr = page!.transforms[s.id] ?? (scale: 1.0, dx: 0.0, dy: 0.0, rot: 0);
     inBox(s.x, s.y, s.w, s.h, s.rotation, (sw, sh) {
       final box = ui.Rect.fromLTWH(0, 0, sw, sh);
       switch (s.shape) {
@@ -96,11 +97,20 @@ Future<ui.Image> renderSheet(PrintBook pb, PageTemplate t) async {
         case SlotShape.rect:
           c.clipRect(box);
       }
-      final base = math.max(sw / img.width, sh / img.height);
-      final dw = img.width * base * tr.scale, dh = img.height * base * tr.scale;
-      final left = (sw - dw) / 2 + tr.dx * sw, top = (sh - dh) / 2 + tr.dy * sh;
+      // quarter turns swap the photo's shown width and height
+      final pw = (tr.rot.isOdd ? img.height : img.width).toDouble();
+      final ph = (tr.rot.isOdd ? img.width : img.height).toDouble();
+      final base = math.max(sw / pw, sh / ph);
+      final dw = pw * base * tr.scale, dh = ph * base * tr.scale;
+      final cx = sw / 2 + tr.dx * sw, cy = sh / 2 + tr.dy * sh;
+      c.save();
+      c.translate(cx, cy);
+      if (tr.rot != 0) c.rotate(tr.rot * math.pi / 2);
+      // drawn unrotated: its own width/height are the shown ones swapped back
+      final iw = tr.rot.isOdd ? dh : dw, ih = tr.rot.isOdd ? dw : dh;
       c.drawImageRect(img, ui.Rect.fromLTWH(0, 0, img.width + .0, img.height + .0),
-          ui.Rect.fromLTWH(left, top, dw, dh), hi);
+          ui.Rect.fromLTWH(-iw / 2, -ih / 2, iw, ih), hi);
+      c.restore();
     });
   }
 
@@ -135,17 +145,25 @@ Future<ui.Image> renderSheet(PrintBook pb, PageTemplate t) async {
         c.translate(sw / 2, sh / 2);
         c.scale(f);
         tp.paint(c, ui.Offset(-tp.width / 2, -tp.height / 2));
-      });
+      }, extraRad: n(np['rot'], 0));
     } else {
       final text = page?.texts[ts.id];
       if (text == null || text.trim().isEmpty) continue;
-      inBox(ts.x, ts.y, ts.w, ts.h, ts.rotation, (sw, sh) {
+      // font / size / position / rotation the customer chose (order_pages.text_styles)
+      final st = page!.textStyles[ts.id] ?? const <String, dynamic>{};
+      double n(Object? v, double d) => (v as num?)?.toDouble() ?? d;
+      final ss = n(st['scale'], 1).clamp(.5, 2.5);
+      final scx = ts.x + ts.w / 2 + n(st['dx'], 0) * t.widthMm;
+      final scy = ts.y + ts.h / 2 + n(st['dy'], 0) * t.heightMm;
+      final font = NFonts.choices.any((f) => f.$1 == st['font']) ? st['font'] as String : NFonts.naskh;
+      inBox(scx - ts.w * ss / 2, scy - ts.h * ss / 2, ts.w * ss, ts.h * ss, ts.rotation, extraRad: n(st['rot'], 0),
+          (sw, sh) {
         final tp = TextPainter(
           text: TextSpan(
             text: text,
             style: TextStyle(
-              fontFamily: NFonts.naskh,
-              fontSize: ts.fontSizeMm * k,
+              fontFamily: font,
+              fontSize: ts.fontSizeMm * k * ss,
               height: ts.h / ts.lines / ts.fontSizeMm,
               color: NColors.ink,
             ),

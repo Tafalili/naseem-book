@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,12 +22,7 @@ class _CoverPanelState extends ConsumerState<CoverPanel> {
   late final TextEditingController _name;
   late final TextEditingController _notes;
 
-  static const _fonts = <(String, String)>[
-    (NFonts.ruqaa, 'رقعة'),
-    (NFonts.display, 'كوفي'),
-    (NFonts.naskh, 'نسخ'),
-    (NFonts.playful, 'مرح'),
-  ];
+  static const _fonts = NFonts.choices;
   static const _colors = <int>[0xFF2B2622, 0xFF4F7A6C, 0xFFBF9A5A, 0xFF6D8FB3, 0xFFC97B84];
 
   @override
@@ -123,7 +120,7 @@ class _CoverPanelState extends ConsumerState<CoverPanel> {
           if (cover.childName.trim().isNotEmpty) ...[
             const SizedBox(height: NSpace.md),
             Text('حجم الاسم ومكانه', style: t.labelLarge),
-            Text('اسحبي الاسم على الغلاف لتحريكه، وكبّريه بإصبعين أو من الشريط.', style: t.bodySmall),
+            Text('اسحبي الاسم على الغلاف لتحريكه، وكبّريه ودوّريه بإصبعين أو من الشريطين.', style: t.bodySmall),
             Row(children: [
               const Icon(Icons.text_decrease_rounded, size: 20, color: NColors.inkMuted),
               Expanded(
@@ -135,6 +132,18 @@ class _CoverPanelState extends ConsumerState<CoverPanel> {
                 ),
               ),
               const Icon(Icons.text_increase_rounded, size: 20, color: NColors.inkMuted),
+            ]),
+            Row(children: [
+              const Icon(Icons.rotate_left_rounded, size: 20, color: NColors.inkMuted),
+              Expanded(
+                child: Slider(
+                  min: -math.pi,
+                  max: math.pi,
+                  value: cover.namePos.rot.clamp(-math.pi, math.pi),
+                  onChanged: (v) => _update(cover.copyWith(namePos: cover.namePos.copyWith(rot: v))),
+                ),
+              ),
+              const Icon(Icons.rotate_right_rounded, size: 20, color: NColors.inkMuted),
             ]),
             if (!cover.namePos.isDefault)
               Align(

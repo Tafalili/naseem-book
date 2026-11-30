@@ -87,13 +87,17 @@ class AdminOrderPage {
     required this.slots,
     required this.texts,
     this.transforms = const {},
+    this.textStyles = const {},
   });
   final int bookNo;
   final int pageNumber;
   final Map<String, String> slots; // slotId -> storage path
   /// slotId -> placement inside the frame (scale >= 1, dx/dy as fractions of the frame).
-  final Map<String, ({double scale, double dx, double dy})> transforms;
+  /// rot = quarter turns clockwise (0..3).
+  final Map<String, ({double scale, double dx, double dy, int rot})> transforms;
   final Map<String, String> texts; // textSlotId -> text
+  /// textSlotId -> {font, scale, dx, dy, rot} chosen by the customer.
+  final Map<String, Map<String, dynamic>> textStyles;
 }
 
 /// One book (one child) of an order.
@@ -305,7 +309,7 @@ class AdminRepository {
         .single();
     final pageRows = await _db
         .from('order_pages')
-        .select('book_no,page_number,slots,texts')
+        .select('*') // text_styles exists once cover_text_styles.sql has run
         .eq('order_id', id)
         .order('book_no')
         .order('page_number');
@@ -331,8 +335,15 @@ class AdminRepository {
               transforms: ((p['slots'] as Map?) ?? const {}).map((k, v) {
                 final m = v as Map;
                 double n(Object? x, double d) => (x as num?)?.toDouble() ?? d;
-                return MapEntry(k as String, (scale: n(m['scale'], 1), dx: n(m['dx'], 0), dy: n(m['dy'], 0)));
+                return MapEntry(k as String, (
+                  scale: n(m['scale'], 1),
+                  dx: n(m['dx'], 0),
+                  dy: n(m['dy'], 0),
+                  rot: ((m['rot'] as num?) ?? 0).toInt() % 4,
+                ));
               }),
+              textStyles: ((p['text_styles'] as Map?) ?? const {})
+                  .map((k, v) => MapEntry(k as String, Map<String, dynamic>.from(v as Map))),
             ))
         .toList();
     Map<String, dynamic> map(Object? v) => Map<String, dynamic>.from((v as Map?) ?? const {});

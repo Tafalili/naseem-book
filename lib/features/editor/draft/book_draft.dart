@@ -13,20 +13,56 @@ class PhotoRef {
 }
 
 class Placement {
-  const Placement({required this.photoId, this.scale = 1, this.dx = 0, this.dy = 0});
+  const Placement({required this.photoId, this.scale = 1, this.dx = 0, this.dy = 0, this.rot = 0});
   final String photoId;
   final double scale; // >= 1, relative to "cover" fit
   final double dx, dy; // offset as fraction of slot width/height
+  final int rot; // quarter turns clockwise, 0..3 (turns a portrait photo landscape and back)
 
-  Placement copyWith({double? scale, double? dx, double? dy}) => Placement(
-      photoId: photoId, scale: scale ?? this.scale, dx: dx ?? this.dx, dy: dy ?? this.dy);
+  Placement copyWith({double? scale, double? dx, double? dy, int? rot}) => Placement(
+      photoId: photoId,
+      scale: scale ?? this.scale,
+      dx: dx ?? this.dx,
+      dy: dy ?? this.dy,
+      rot: (rot ?? this.rot) % 4);
 
-  Map<String, dynamic> toJson() => {'photo': photoId, 's': scale, 'dx': dx, 'dy': dy};
+  Map<String, dynamic> toJson() => {'photo': photoId, 's': scale, 'dx': dx, 'dy': dy, if (rot != 0) 'r': rot};
   factory Placement.fromJson(Map<String, dynamic> j) => Placement(
         photoId: j['photo'] as String,
         scale: (j['s'] as num).toDouble(),
         dx: (j['dx'] as num).toDouble(),
         dy: (j['dy'] as num).toDouble(),
+        rot: ((j['r'] as num?) ?? 0).toInt() % 4,
+      );
+}
+
+/// How a printed text sits on its page: font, size multiplier, centre offset
+/// (fractions of the page) and extra rotation in radians.
+class TextBox {
+  const TextBox({this.font, this.scale = 1, this.dx = 0, this.dy = 0, this.rot = 0});
+  final String? font; // null = the book's default (Amiri)
+  final double scale, dx, dy, rot;
+
+  static const minScale = .5, maxScale = 2.5;
+  bool get isDefault => font == null && scale == 1 && dx == 0 && dy == 0 && rot == 0;
+
+  TextBox copyWith({String? font, double? scale, double? dx, double? dy, double? rot}) => TextBox(
+      font: font ?? this.font,
+      scale: scale ?? this.scale,
+      dx: dx ?? this.dx,
+      dy: dy ?? this.dy,
+      rot: rot ?? this.rot);
+
+  TextBox resetPlacement() => TextBox(font: font);
+
+  Map<String, dynamic> toJson() =>
+      {if (font != null) 'font': font, 'scale': scale, 'dx': dx, 'dy': dy, 'rot': rot};
+  factory TextBox.fromJson(Map<String, dynamic> j) => TextBox(
+        font: j['font'] as String?,
+        scale: (j['scale'] as num?)?.toDouble() ?? 1,
+        dx: (j['dx'] as num?)?.toDouble() ?? 0,
+        dy: (j['dy'] as num?)?.toDouble() ?? 0,
+        rot: (j['rot'] as num?)?.toDouble() ?? 0,
       );
 }
 
@@ -69,20 +105,22 @@ class CoverElement {
 /// Where the child's name sits on the cover, relative to the template's name box:
 /// centre offset as a fraction of the cover size, and a size multiplier.
 class NamePos {
-  const NamePos({this.dx = 0, this.dy = 0, this.scale = 1});
+  const NamePos({this.dx = 0, this.dy = 0, this.scale = 1, this.rot = 0});
   final double dx, dy, scale;
+  final double rot; // radians, on top of the template's rotation
 
   static const minScale = .5, maxScale = 2.5;
-  bool get isDefault => dx == 0 && dy == 0 && scale == 1;
+  bool get isDefault => dx == 0 && dy == 0 && scale == 1 && rot == 0;
 
-  NamePos copyWith({double? dx, double? dy, double? scale}) =>
-      NamePos(dx: dx ?? this.dx, dy: dy ?? this.dy, scale: scale ?? this.scale);
+  NamePos copyWith({double? dx, double? dy, double? scale, double? rot}) => NamePos(
+      dx: dx ?? this.dx, dy: dy ?? this.dy, scale: scale ?? this.scale, rot: rot ?? this.rot);
 
-  Map<String, dynamic> toJson() => {'dx': dx, 'dy': dy, 'scale': scale};
+  Map<String, dynamic> toJson() => {'dx': dx, 'dy': dy, 'scale': scale, 'rot': rot};
   factory NamePos.fromJson(Map<String, dynamic> j) => NamePos(
         dx: (j['dx'] as num?)?.toDouble() ?? 0,
         dy: (j['dy'] as num?)?.toDouble() ?? 0,
         scale: (j['scale'] as num?)?.toDouble() ?? 1,
+        rot: (j['rot'] as num?)?.toDouble() ?? 0,
       );
 }
 
@@ -163,6 +201,7 @@ class BookDraft {
     this.placements = const {},
     this.texts = const {},
     this.cover = const CoverDesign(),
+    this.textBoxes = const {},
     this.updatedAt,
   }) : bookId = bookId ?? productSlug;
 
@@ -172,7 +211,10 @@ class BookDraft {
   final Map<String, Placement> placements; // slotId -> placement
   final Map<String, String> texts; // textSlotId -> printed text
   final CoverDesign cover;
+  final Map<String, TextBox> textBoxes; // textSlotId -> font / size / position
   final DateTime? updatedAt;
+
+  TextBox textBox(String slotId) => textBoxes[slotId] ?? const TextBox();
 
   PhotoRef? photo(String id) {
     for (final p in photos) {
@@ -194,6 +236,7 @@ class BookDraft {
     Map<String, Placement>? placements,
     Map<String, String>? texts,
     CoverDesign? cover,
+    Map<String, TextBox>? textBoxes,
   }) =>
       BookDraft(
         productSlug: productSlug,
@@ -202,6 +245,7 @@ class BookDraft {
         placements: placements ?? this.placements,
         texts: texts ?? this.texts,
         cover: cover ?? this.cover,
+        textBoxes: textBoxes ?? this.textBoxes,
         updatedAt: DateTime.now(),
       );
 
@@ -213,6 +257,7 @@ class BookDraft {
         'placements': placements.map((k, v) => MapEntry(k, v.toJson())),
         'texts': texts,
         'cover': cover.toJson(),
+        if (textBoxes.isNotEmpty) 'text_boxes': textBoxes.map((k, v) => MapEntry(k, v.toJson())),
         'updated': updatedAt?.toIso8601String(),
       };
 
@@ -228,6 +273,8 @@ class BookDraft {
         cover: j['cover'] == null
             ? const CoverDesign()
             : CoverDesign.fromJson(Map<String, dynamic>.from(j['cover'] as Map)),
+        textBoxes: ((j['text_boxes'] as Map?) ?? const {}).map((k, v) =>
+            MapEntry(k as String, TextBox.fromJson(Map<String, dynamic>.from(v as Map)))),
         updatedAt: DateTime.tryParse(j['updated'] as String? ?? ''),
       );
 }
