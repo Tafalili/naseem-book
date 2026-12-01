@@ -220,8 +220,8 @@ class PageCanvas extends StatelessWidget {
   Widget _textSlot(TextSlot t, double k) {
     final cover = draft.cover;
     if (t.kind == TextKind.childName) {
-      final name = cover.childName.trim();
       final onCover = template.isCover;
+      final name = onCover && cover.plain ? CoverDesign.plainName : cover.childName.trim();
       if (name.isEmpty) {
         return onCover && interactive
             ? _Hint(label: 'اسم طفلك هنا', k: k, onTap: null)

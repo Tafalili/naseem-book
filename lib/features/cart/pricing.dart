@@ -43,7 +43,7 @@ Quote buildQuote({
   return Quote([
     QuoteLine(product.title, product.basePrice),
     // One cover charge: «اتركه لذوقكم» already includes the name.
-    if (cover && draft.cover.childName.trim().isNotEmpty && draft.cover.mode != CoverMode.designer)
+    if (cover && draft.cover.chargesName)
       QuoteLine(Addon.childName.label, p(Addon.childName), auto: true, free: multiBook),
     if (filled > 0)
       QuoteLine('${Addon.photos.label} ($filled من ${slotIds.length})',

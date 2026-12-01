@@ -304,7 +304,12 @@ class _BookCard extends ConsumerWidget {
         Text('${product.pageCount} صفحة · ${ready.totalSlots - ready.emptySlots} من ${ready.totalSlots} صورة',
             style: t.bodyMedium),
         if (product.coverCustom)
-          Text(draft.cover.mode == CoverMode.designer ? 'الغلاف: نصممه لكِ' : 'الغلاف: من تصميمك',
+          Text(
+              draft.cover.plain
+                  ? 'الغلاف: بدون اسم («${CoverDesign.plainName}»)'
+                  : draft.cover.mode == CoverMode.designer
+                      ? 'الغلاف: نصممه لكِ'
+                      : 'الغلاف: من تصميمك',
               style: t.bodyMedium),
         if (ready.emptySlots > 0)
           Padding(
@@ -424,11 +429,11 @@ class _Extras extends ConsumerWidget {
           ),
           if (draft.hasPrintedText ||
               draft.cover.mode == CoverMode.designer ||
-              draft.cover.childName.trim().isNotEmpty ||
+              draft.cover.chargesName ||
               photosLine != null) ...[
             const Divider(color: NColors.line),
-            if (draft.cover.childName.trim().isNotEmpty && draft.cover.mode != CoverMode.designer)
-              auto(Addon.childName, 'أُضيف لأنك كتبتِ اسم طفلك على الغلاف'),
+            if (draft.cover.chargesName)
+              auto(Addon.childName, 'أُضيف لأنك اخترتِ كتاب باسم طفلك'),
             if (photosLine != null)
               auto(Addon.photos, 'أُضيف لأنك وضعتِ صوراً داخل الكتاب', line: photosLine),
             if (draft.hasPrintedText)

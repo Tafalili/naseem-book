@@ -7,6 +7,7 @@ import '../cart/shop_cart.dart';
 import '../../data/models/product.dart';
 import '../../data/repositories/order_repository.dart';
 import '../cart/cart_controller.dart';
+import '../editor/draft/image_tools.dart';
 import '../editor/draft/book_draft.dart';
 import '../editor/draft/draft_controller.dart';
 import '../editor/draft/photo_store.dart';
@@ -55,8 +56,10 @@ class CheckoutController extends Notifier<CheckoutState> {
       for (final id in used) {
         final bytes = await PhotoStore.instance.full(id);
         if (bytes == null) throw const OrderFailure('بعض الصور لم تعد موجودة على جهازك. افتحي التصميم وأعيدي إضافتها.');
-        final path = '$uid/$batch/$id.jpg';
-        await repo.uploadPhoto(path, bytes);
+        // Cut-out cover pictures are PNG (transparent background).
+        final png = isPng(bytes);
+        final path = '$uid/$batch/$id.${png ? 'png' : 'jpg'}';
+        await repo.uploadPhoto(path, bytes, contentType: png ? 'image/png' : 'image/jpeg');
         paths[id] = path;
         state = CheckoutState(
             busy: true, uploaded: paths.length, toUpload: used.length, stage: 'نرفع صورك بأمان…');
@@ -132,6 +135,7 @@ Map<String, dynamic> _bookPayload(CartBook b, Map<String, String> paths) {
     'cover': {
       'mode': c.mode == CoverMode.designer ? 'designer' : 'manual',
       'child_name': c.childName.trim(),
+      if (c.named == true) 'named': true,
       'font': c.font,
       'color': c.color,
       'designer_notes': c.designerNotes,
