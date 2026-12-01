@@ -11,6 +11,7 @@ import '../../data/storage_urls.dart';
 import '../editor/widgets/page_canvas.dart' show Manipulator;
 import '../editor/draft/image_tools.dart';
 import 'admin_shell.dart';
+import 'new_book_dialog.dart';
 import 'data/admin_repository.dart';
 import 'print/print_files_dialog.dart';
 import '../../core/theme/lazy_fonts.dart';
@@ -28,6 +29,31 @@ class TemplateEditorPage extends ConsumerStatefulWidget {
 
 class _TemplateEditorPageState extends ConsumerState<TemplateEditorPage> {
   String? _slug;
+  bool _busy = false;
+
+  Future<void> _newBook() async {
+    final slug = await showNewBookDialog(context);
+    if (slug == null || !mounted) return;
+    ref.invalidate(_productsProvider);
+    ref.invalidate(templatesProvider(slug));
+    setState(() => _slug = slug);
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('تم إنشاء الكتاب (مخفي). ارسم إطارات الصور والنصوص لكل صفحة، ثم فعّل «ظاهر بالمتجر».')));
+  }
+
+  Future<void> _setActive(String id, bool v) async {
+    setState(() => _busy = true);
+    try {
+      await ref.read(adminRepositoryProvider).setProductActive(id, v);
+      ref.invalidate(_productsProvider);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذّر تغيير الظهور.')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,21 +65,31 @@ class _TemplateEditorPageState extends ConsumerState<TemplateEditorPage> {
               onPressed: () => ref.invalidate(_productsProvider), child: const Text('تعذّر التحميل. إعادة المحاولة'))),
       data: (all) {
         final list = all.where((p) => p.kind == 'book').toList();
-        if (list.isEmpty) return const Center(child: Text('لا توجد منتجات.'));
+        if (list.isEmpty) {
+          return Center(
+              child: FilledButton.icon(
+                  onPressed: _newBook, icon: const Icon(Icons.add), label: const Text('كتاب جديد')));
+        }
         final slug = list.any((p) => p.slug == _slug) ? _slug! : list.first.slug;
+        final current = list.firstWhere((p) => p.slug == slug);
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (list.length > 1)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(NSpace.md, NSpace.sm, NSpace.md, 0),
-              child: Wrap(spacing: NSpace.sm, children: [
-                for (final p in list)
-                  ChoiceChip(
-                    label: Text(p.title),
-                    selected: p.slug == slug,
-                    onSelected: (_) => setState(() => _slug = p.slug),
-                  ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(NSpace.md, NSpace.sm, NSpace.md, 0),
+            child: Wrap(spacing: NSpace.sm, runSpacing: NSpace.xs, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              for (final p in list)
+                ChoiceChip(
+                  label: Text(p.active ? p.title : '${p.title} (مخفي)'),
+                  selected: p.slug == slug,
+                  onSelected: (_) => setState(() => _slug = p.slug),
+                ),
+              FilledButton.tonalIcon(
+                  onPressed: _newBook, icon: const Icon(Icons.add), label: const Text('كتاب جديد')),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Switch(value: current.active, onChanged: _busy ? null : (v) => _setActive(current.id, v)),
+                Text(current.active ? 'ظاهر بالمتجر' : 'مخفي عن الزبائن'),
               ]),
-            ),
+            ]),
+          ),
           Expanded(child: _ProductTemplates(key: ValueKey(slug), slug: slug)),
         ]);
       },
