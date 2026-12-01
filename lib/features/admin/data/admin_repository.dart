@@ -229,11 +229,22 @@ class Settings {
 }
 
 class AdminProduct {
-  const AdminProduct({required this.id, required this.slug, required this.title, required this.basePrice, this.kind = 'book'});
+  const AdminProduct(
+      {required this.id,
+      required this.slug,
+      required this.title,
+      required this.basePrice,
+      this.kind = 'book',
+      this.active = true});
   final String id, slug, title;
   final int basePrice;
   final String kind;
+  final bool active;
 }
+
+/// One page image for a new book: a light copy for the editor and the
+/// original (300 DPI) for printing.
+typedef NewBookPage = ({Uint8List preview, Uint8List print, String printType});
 
 class AdminRepository {
   AdminRepository(this._db);
@@ -441,7 +452,7 @@ class AdminRepository {
   }
 
   Future<List<AdminProduct>> products() async {
-    final rows = await _db.from('products').select('id,slug,title,base_price,kind').order('sort_order');
+    final rows = await _db.from('products').select('id,slug,title,base_price,kind,is_active').order('sort_order');
     return rows
         .map((r) => AdminProduct(
               id: r['id'] as String,
@@ -449,8 +460,97 @@ class AdminRepository {
               title: r['title'] as String,
               basePrice: (r['base_price'] as num?)?.toInt() ?? 0,
               kind: (r['kind'] as String?) ?? 'book',
+              active: r['is_active'] != false,
             ))
         .toList();
+  }
+
+  Future<void> setProductActive(String id, bool active) =>
+      _db.from('products').update({'is_active': active}).eq('id', id);
+
+  /// Creates a hidden book: the product, its cover (page 0) and pages 1..n,
+  /// each with an editor background and a print file. Returns the slug.
+  Future<String> createBook({
+    required String slug,
+    required String title,
+    required int price,
+    String? tagline,
+    required bool coverCustom,
+    required NewBookPage cover,
+    required List<NewBookPage> pages,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final Map<String, dynamic> row;
+    try {
+      row = await _db
+          .from('products')
+          .insert({
+            'slug': slug,
+            'title': title,
+            'kind': 'book',
+            'base_price': price,
+            'tagline': ?tagline,
+            'page_count': pages.length,
+            'photo_capacity': 0,
+            'is_active': false,
+            'sort_order': 50,
+            'specs': {
+              'dpi': 300,
+              'paper': 'Matte 250gsm',
+              'trim_mm': {'w': 186, 'h': 276},
+              'bleed_mm': 0,
+              'print_sheet': 'A4',
+              'cover_sheet': 'A4',
+              'cover_white_stroke_mm': 5,
+              'cover_custom': coverCustom,
+              'endpaper_path': 'asset:templates/naseem-classic/inside_cover.webp',
+              'back_cover_path': 'asset:templates/naseem-classic/back_cover.webp',
+            },
+          })
+          .select('id')
+          .single();
+    } on PostgrestException catch (e) {
+      throw AdminFailure(e.code == '23505' ? 'الرابط المختصر مستخدم لكتاب آخر.' : 'تعذّر إنشاء الكتاب. حاول مجدداً.');
+    }
+    final productId = row['id'] as String;
+    final all = [cover, ...pages];
+    String? coverPath;
+    var at = 0;
+    try {
+      for (final (i, pg) in all.indexed) {
+        at = i;
+        onProgress?.call(i, all.length);
+        final name = i == 0 ? 'cover' : 'p${i.toString().padLeft(2, '0')}';
+        final ts = DateTime.now().millisecondsSinceEpoch;
+        final bg = '$slug/$name-$ts.jpg';
+        await _db.storage.from('templates').uploadBinary(bg, pg.preview,
+            fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: false, cacheControl: '31536000'));
+        final ext = pg.printType.contains('png') ? 'png' : 'jpg';
+        final pr = '$slug/$name-$ts.$ext';
+        await _db.storage.from('print-files').uploadBinary(pr, pg.print,
+            fileOptions: FileOptions(contentType: ext == 'png' ? 'image/png' : 'image/jpeg', upsert: false));
+        await _db.from('page_templates').insert({
+          'product_id': productId,
+          'page_number': i,
+          'is_cover': i == 0,
+          'title': i == 0 ? 'الغلاف' : 'صفحة $i',
+          'background_path': bg,
+          'print_path': pr,
+        });
+        if (i == 0) coverPath = bg;
+      }
+      await _db.from('products').update({'cover_image_path': coverPath}).eq('id', productId);
+      onProgress?.call(all.length, all.length);
+    } catch (_) {
+      // Undo the half-made book (its pages go with it) so the same name can be retried.
+      try {
+        await _db.from('products').delete().eq('id', productId);
+      } catch (_) {}
+      throw AdminFailure(at == 0
+          ? 'تعذّر رفع صورة الغلاف. تأكد من الإنترنت وحاول مجدداً.'
+          : 'انقطع الرفع عند الصفحة $at. لم يُحفظ الكتاب، حاول مجدداً.');
+    }
+    return slug;
   }
 
   // ---------- shop products ----------
