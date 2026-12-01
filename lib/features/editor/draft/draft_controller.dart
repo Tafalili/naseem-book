@@ -72,6 +72,54 @@ class DraftController extends Notifier<DraftState> {
     return ids;
   }
 
+  /// Makes the cover picture's white background transparent (from its
+  /// original photo), or redoes it with another [tolerance]. Returns false
+  /// when the picture could not be processed.
+  Future<bool> cutOutCoverElement(double tolerance) async {
+    final el = _d.cover.element;
+    if (el == null) return false;
+    final srcId = el.sourcePhotoId ?? el.photoId;
+    final bytes = await PhotoStore.instance.full(srcId);
+    if (bytes == null) return false;
+    try {
+      final c = await removeWhiteBackground(bytes, tolerance: tolerance);
+      final id = _newId();
+      await PhotoStore.instance.put(id, full: c.full, preview: c.preview);
+      final old = el.isCutOut ? el.photoId : null;
+      final cur = _d.cover.element ?? el;
+      await _save(_d.copyWith(
+        photos: [
+          for (final p in _d.photos)
+            if (p.id != old) p,
+          PhotoRef(id: id, width: c.width, height: c.height),
+        ],
+        cover: _d.cover.copyWith(
+            element: cur.copyWith(photoId: id, sourcePhotoId: srcId, cutTolerance: tolerance)),
+      ));
+      if (old != null) await PhotoStore.instance.delete(old);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Puts the original picture (with its background) back on the cover.
+  Future<void> undoCoverCutOut() async {
+    final el = _d.cover.element;
+    if (el == null || !el.isCutOut) return;
+    final old = el.photoId;
+    await _save(_d.copyWith(
+      photos: _d.photos.where((p) => p.id != old).toList(),
+      cover: _d.cover.copyWith(element: el.copyWith(photoId: el.sourcePhotoId, clearSource: true)),
+    ));
+    await PhotoStore.instance.delete(old);
+  }
+
+  /// The before-designing choice. Without a name the cover goes back to
+  /// the plain «نسيم» cover (name, picture and designer request cleared).
+  Future<void> setNamed(bool named) => _save(_d.copyWith(
+      cover: named ? _d.cover.copyWith(named: true) : const CoverDesign(named: false)));
+
   Future<void> removePhoto(String id) async {
     final placements = {..._d.placements}..removeWhere((_, p) => p.photoId == id);
     var cover = _d.cover;

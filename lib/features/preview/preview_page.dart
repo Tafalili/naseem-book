@@ -319,14 +319,16 @@ class _Summary extends StatelessWidget {
         Text(!coverCustom ? title : name.isEmpty ? title : '$title · $name', style: t.headlineSmall),
         const SizedBox(height: NSpace.md),
         if (coverCustom)
-          ready.nameMissing
-              ? row(Icons.info_outline_rounded, NColors.warning, 'بدون اسم على الغلاف')
-              : row(Icons.check_circle_rounded, NColors.success, 'الاسم على الغلاف: $name'),
+          draft.cover.plain
+              ? row(Icons.lock_outline_rounded, NColors.inkMuted, 'كتاب بدون اسم: الغلاف باسم «${CoverDesign.plainName}»')
+              : ready.nameMissing
+                  ? row(Icons.info_outline_rounded, NColors.warning, 'بدون اسم على الغلاف')
+                  : row(Icons.check_circle_rounded, NColors.success, 'الاسم على الغلاف: $name'),
         ready.emptySlots == 0
             ? row(Icons.check_circle_rounded, NColors.success, 'كل الإطارات فيها صور ($filled)')
             : row(Icons.info_outline_rounded, NColors.warning,
                 'الإطارات المملوءة بالصور: $filled من ${ready.totalSlots}'),
-        if (coverCustom)
+        if (coverCustom && !draft.cover.plain)
         row(
           draft.cover.mode == CoverMode.designer ? Icons.auto_awesome_outlined : Icons.brush_outlined,
           NColors.inkMuted,

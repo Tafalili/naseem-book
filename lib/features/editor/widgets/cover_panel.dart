@@ -157,6 +157,8 @@ class _CoverPanelState extends ConsumerState<CoverPanel> {
           ],
           const SizedBox(height: NSpace.lg),
           Text('صورة أو ملصق على الغلاف (اختياري)', style: t.labelLarge),
+          Text('تقدرين تصممين اسم طفلك بأي تطبيق على خلفية بيضاء، تضيفينه هنا، وبعدين تشيلين الخلفية حتى يبقى الاسم بس.',
+              style: t.bodySmall),
           const SizedBox(height: NSpace.xs),
           if (cover.element == null)
             OutlinedButton.icon(
@@ -188,6 +190,8 @@ class _CoverPanelState extends ConsumerState<CoverPanel> {
                   label: const Text('إلغاء التدوير'),
                 ),
               ),
+            const SizedBox(height: NSpace.sm),
+            _CutOutBox(element: cover.element!),
             const SizedBox(height: NSpace.xs),
             Wrap(spacing: NSpace.sm, children: [
               OutlinedButton(onPressed: _addPhoto, child: const Text('تغيير الصورة')),
@@ -224,6 +228,127 @@ class _CoverPanelState extends ConsumerState<CoverPanel> {
           ),
         ],
       ],
+    );
+  }
+}
+
+
+/// "Remove the white background" for the cover picture: one tap, then a
+/// strength slider and an undo. Also warns when the picture is too small to
+/// print sharp at its current size.
+class _CutOutBox extends ConsumerStatefulWidget {
+  const _CutOutBox({required this.element});
+  final CoverElement element;
+
+  @override
+  ConsumerState<_CutOutBox> createState() => _CutOutBoxState();
+}
+
+class _CutOutBoxState extends ConsumerState<_CutOutBox> {
+  bool _busy = false;
+  double? _tol;
+  String? _error;
+
+  Future<void> _run(double tol) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final ok = await ref.read(draftProvider.notifier).cutOutCoverElement(tol);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _tol = null;
+      if (!ok) _error = 'ما گدرنا نشيل الخلفية. تأكدي إن الخلفية بيضاء وجرّبي مرة ثانية.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final el = widget.element;
+    final draft = ref.watch(draftProvider.select((s) => s.draft!));
+    final photo = draft.photo(el.photoId);
+    final hasSource = el.sourcePhotoId != null && draft.photo(el.sourcePhotoId!) != null;
+
+    // Cover is ~20 cm wide: at 300 DPI that is ~2360 px for the full width.
+    final needPx = el.width * 2360;
+    final lowRes = photo != null && photo.width < needPx * .6;
+
+    return Container(
+      padding: const EdgeInsets.all(NSpace.md),
+      decoration: const BoxDecoration(
+        color: NColors.sageSoft,
+        borderRadius: BorderRadius.all(NRadius.md),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!el.isCutOut) ...[
+            FilledButton.icon(
+              onPressed: _busy ? null : () => _run(.12),
+              icon: _busy
+                  ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.auto_fix_high_rounded),
+              label: Text(_busy ? 'نشيل الخلفية…' : 'إزالة الخلفية البيضاء'),
+            ),
+            const SizedBox(height: NSpace.xs),
+            Text('للأسماء والرسومات المصممة على خلفية بيضاء. يصير بجهازك وبدون أجور.',
+                style: t.bodySmall?.copyWith(color: NColors.sageDark)),
+          ] else ...[
+            Row(children: [
+              const Icon(Icons.check_circle_rounded, size: 18, color: NColors.sageDark),
+              const SizedBox(width: NSpace.xs),
+              Expanded(
+                child: Text('تمت إزالة الخلفية', style: t.labelLarge?.copyWith(color: NColors.sageDark)),
+              ),
+              if (_busy) const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+            ]),
+            const SizedBox(height: NSpace.xs),
+            Text('إذا بقت بقايا رمادية حول الحروف زيدي الإزالة، وإذا انمسحت أطراف الحروف قلليها.',
+                style: t.bodySmall?.copyWith(color: NColors.sageDark)),
+            Row(children: [
+              Text('أقل', style: t.bodySmall),
+              Expanded(
+                child: Slider(
+                  min: 0,
+                  max: 1,
+                  divisions: 20,
+                  value: _tol ?? el.cutTolerance.clamp(0.0, 1.0),
+                  onChanged: _busy || !hasSource ? null : (v) => setState(() => _tol = v),
+                  onChangeEnd: _busy || !hasSource ? null : _run,
+                ),
+              ),
+              Text('أكثر', style: t.bodySmall),
+            ]),
+            if (hasSource)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  onPressed: _busy ? null : () => ref.read(draftProvider.notifier).undoCoverCutOut(),
+                  icon: const Icon(Icons.undo_rounded, size: 18),
+                  label: const Text('إرجاع الخلفية'),
+                ),
+              ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: NSpace.xs),
+            Text(_error!, style: t.bodySmall?.copyWith(color: NColors.danger)),
+          ],
+          if (lowRes) ...[
+            const SizedBox(height: NSpace.xs),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.warning_amber_rounded, size: 18, color: NColors.warning),
+              const SizedBox(width: NSpace.xs),
+              Expanded(
+                child: Text(
+                    'الصورة صغيرة على هذا الحجم وممكن تطلع مو حادة بالطباعة. صغّريها أو استعملي صورة بدقة أعلى.',
+                    style: t.bodySmall),
+              ),
+            ]),
+          ],
+        ],
+      ),
     );
   }
 }

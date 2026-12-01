@@ -65,7 +65,17 @@ class _EditorPageState extends ConsumerState<EditorPage> {
             }
             // books without cover options start at page 1
             if (!product.coverCustom) pages = pages.where((p) => !p.isCover).toList();
+            final namePrice = namePriceOf(ref, product);
+            // Before designing: with the child's name (paid) or without.
+            if (product.coverCustom && draft.cover.nameChoice == null) {
+              return _NameChoice(
+                price: namePrice,
+                onBack: () => context.go(Routes.product(widget.slug)),
+                onPick: (named) => ref.read(draftProvider.notifier).setNamed(named),
+              );
+            }
             return _EditorBody(
+              namePrice: namePrice,
               textPrice: settingsPrice(ref, product),
               productTitle: product.title,
               slug: widget.slug,
@@ -86,6 +96,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
 
 class _EditorBody extends ConsumerWidget {
   const _EditorBody({
+    required this.namePrice,
     required this.textPrice,
     required this.productTitle,
     required this.slug,
@@ -99,6 +110,7 @@ class _EditorBody extends ConsumerWidget {
   });
 
   final String slug, book;
+  final int namePrice;
   final int textPrice;
   final String productTitle;
   final List<PageTemplate> pages;
@@ -252,7 +264,8 @@ class _EditorBody extends ConsumerWidget {
     final canvas = PageCanvas(
       template: page,
       draft: draft,
-      interactive: true,
+      // a book without a name keeps the plain cover, locked
+      interactive: !(page.isCover && draft.cover.plain),
       selectedSlotId: selected,
       onSlotTap: (s) => _onSlotTap(context, ref, s),
       onTextTap: (t) => _editText(context, ref, t),
@@ -268,7 +281,7 @@ class _EditorBody extends ConsumerWidget {
     );
 
     final panel = page.isCover
-        ? const CoverPanel()
+        ? (draft.cover.plain ? _PlainCoverPanel(price: namePrice) : const CoverPanel())
         : _PagePanel(
             page: page,
             draft: draft,
@@ -517,7 +530,7 @@ class _Thumbnails extends StatelessWidget {
         final p = pages[i];
         final total = p.photoSlots.length;
         final filled = p.photoSlots.where((s) => draft.placements.containsKey(s.id)).length;
-        final done = p.isCover ? draft.cover.childName.trim().isNotEmpty : filled == total;
+        final done = p.isCover ? (draft.cover.plain || draft.cover.childName.trim().isNotEmpty) : filled == total;
         final bg = p.background;
         return GestureDetector(
           onTap: () => onIndex(i),
@@ -656,7 +669,170 @@ class _PagePanel extends StatelessWidget {
   }
 }
 
+int namePriceOf(WidgetRef ref, Product product) {
+  final s = ref.watch(publicSettingsProvider).value;
+  return s == null ? 0 : product.priceOf(Addon.childName, s);
+}
+
 int settingsPrice(WidgetRef ref, Product product) {
   final s = ref.watch(publicSettingsProvider).value;
   return s == null ? 0 : product.priceOf(Addon.printedText, s);
+}
+
+
+/// Asked once before designing: a book with the child's name on the cover
+/// (paid) or without (the plain «نسيم» cover, locked).
+class _NameChoice extends StatelessWidget {
+  const _NameChoice({required this.price, required this.onPick, required this.onBack});
+  final int price;
+  final VoidCallback onBack;
+  final ValueChanged<bool> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    Widget option({
+      required IconData icon,
+      required String title,
+      required String body,
+      required String badge,
+      required bool named,
+      bool primary = false,
+    }) =>
+        Material(
+          color: primary ? NColors.sageSoft : NColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: const BorderRadius.all(NRadius.lg),
+            side: BorderSide(color: primary ? NColors.sage : NColors.line, width: primary ? 2 : 1),
+          ),
+          child: InkWell(
+            borderRadius: const BorderRadius.all(NRadius.lg),
+            onTap: () => onPick(named),
+            child: Padding(
+              padding: const EdgeInsets.all(NSpace.lg),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(icon, size: 30, color: NColors.sageDark),
+                const SizedBox(width: NSpace.md),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(child: Text(title, style: t.titleMedium)),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: NSpace.sm, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: primary ? NColors.sage : NColors.sageSoft,
+                          borderRadius: const BorderRadius.all(NRadius.sm),
+                        ),
+                        child: Text(badge,
+                            style: t.labelMedium?.copyWith(color: primary ? Colors.white : NColors.sageDark)),
+                      ),
+                    ]),
+                    const SizedBox(height: NSpace.xs),
+                    Text(body, style: t.bodyMedium?.copyWith(color: NColors.inkMuted)),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        );
+
+    return Column(children: [
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: IconButton(
+          onPressed: onBack,
+          icon: const Icon(Icons.arrow_forward_rounded),
+        ),
+      ),
+      Expanded(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(NSpace.lg),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('قبل ما تبدين: الكتاب باسم طفلك؟', style: t.headlineSmall, textAlign: TextAlign.center),
+                const SizedBox(height: NSpace.sm),
+                Text('اختاري مرة وحدة، وتكدرين تغيرين رأيك بعدين من صفحة الغلاف.',
+                    style: t.bodyMedium?.copyWith(color: NColors.inkMuted), textAlign: TextAlign.center),
+                const SizedBox(height: NSpace.lg),
+                option(
+                  icon: Icons.edit_rounded,
+                  title: 'باسم طفلك',
+                  body: 'تكتبين اسم طفلك على الغلاف وتختارين الخط واللون، وتكدرين تضيفين اسم مصمم كصورة.',
+                  badge: price > 0 ? '+ ${formatIqd(price)}' : 'مع الكتاب',
+                  named: true,
+                  primary: true,
+                ),
+                const SizedBox(height: NSpace.md),
+                option(
+                  icon: Icons.lock_outline_rounded,
+                  title: 'بدون اسم',
+                  body: 'الغلاف يبقى بتصميمه الأصلي باسم «${CoverDesign.plainName}» فقط، ومقفول ما يتغير.',
+                  badge: 'بدون أجور',
+                  named: false,
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    ]);
+  }
+}
+
+/// Cover page of a book ordered without a name: locked, with a way back.
+class _PlainCoverPanel extends ConsumerWidget {
+  const _PlainCoverPanel({required this.price});
+  final int price;
+
+  Future<void> _unlock(BuildContext context, WidgetRef ref) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.warning_amber_rounded, color: NColors.warning, size: 32),
+        title: const Text('تصميم الغلاف باسم طفلك'),
+        content: Text(price > 0
+            ? 'إلغاء القفل يخليكِ تكتبين اسم طفلك على الغلاف، ويُضاف ${formatIqd(price)} على سعر الكتاب. متأكدة؟'
+            : 'إلغاء القفل يخليكِ تكتبين اسم طفلك على الغلاف. متأكدة؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لا، يبقى بدون اسم')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('نعم، أريد الاسم')),
+        ],
+      ),
+    );
+    if (ok == true) await ref.read(draftProvider.notifier).setNamed(true);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = Theme.of(context).textTheme;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('الغلاف', style: t.titleLarge),
+      const SizedBox(height: NSpace.sm),
+      Container(
+        padding: const EdgeInsets.all(NSpace.md),
+        decoration: const BoxDecoration(color: NColors.sageSoft, borderRadius: BorderRadius.all(NRadius.md)),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.lock_rounded, color: NColors.sageDark),
+          const SizedBox(width: NSpace.sm),
+          Expanded(
+            child: Text(
+              'اخترتِ كتاب بدون اسم، فالغلاف يبقى باسم «${CoverDesign.plainName}» ومقفول. كمّلي تصميم الصفحات من الأسهم تحت.',
+              style: t.bodyMedium?.copyWith(color: NColors.sageDark),
+            ),
+          ),
+        ]),
+      ),
+      const SizedBox(height: NSpace.sm),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: TextButton.icon(
+          onPressed: () => _unlock(context, ref),
+          icon: const Icon(Icons.lock_open_rounded, size: 18),
+          label: Text(price > 0 ? 'إلغاء القفل وكتابة الاسم (+ ${formatIqd(price)})' : 'إلغاء القفل وكتابة الاسم'),
+        ),
+      ),
+    ]);
+  }
 }

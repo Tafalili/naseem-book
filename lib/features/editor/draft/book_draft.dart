@@ -76,29 +76,56 @@ class CoverElement {
     this.cy = .35,
     this.width = .45,
     this.rotation = 0,
+    this.sourcePhotoId,
+    this.cutTolerance = .12,
   });
   final String photoId;
   final double cx, cy; // centre, fraction of cover size
   final double width; // fraction of cover width
   final double rotation; // radians
 
-  CoverElement copyWith({double? cx, double? cy, double? width, double? rotation}) =>
+  /// Set when [photoId] is a cut-out (white background removed) of this photo.
+  final String? sourcePhotoId;
+  final double cutTolerance;
+  bool get isCutOut => sourcePhotoId != null;
+
+  CoverElement copyWith({
+    String? photoId,
+    double? cx,
+    double? cy,
+    double? width,
+    double? rotation,
+    String? sourcePhotoId,
+    bool clearSource = false,
+    double? cutTolerance,
+  }) =>
       CoverElement(
-        photoId: photoId,
+        photoId: photoId ?? this.photoId,
         cx: cx ?? this.cx,
         cy: cy ?? this.cy,
         width: width ?? this.width,
         rotation: rotation ?? this.rotation,
+        sourcePhotoId: clearSource ? null : (sourcePhotoId ?? this.sourcePhotoId),
+        cutTolerance: cutTolerance ?? this.cutTolerance,
       );
 
-  Map<String, dynamic> toJson() =>
-      {'photo': photoId, 'cx': cx, 'cy': cy, 'w': width, 'r': rotation};
+  Map<String, dynamic> toJson() => {
+        'photo': photoId,
+        'cx': cx,
+        'cy': cy,
+        'w': width,
+        'r': rotation,
+        if (sourcePhotoId != null) 'src': sourcePhotoId,
+        if (sourcePhotoId != null) 'tol': cutTolerance,
+      };
   factory CoverElement.fromJson(Map<String, dynamic> j) => CoverElement(
         photoId: j['photo'] as String,
         cx: (j['cx'] as num).toDouble(),
         cy: (j['cy'] as num).toDouble(),
         width: (j['w'] as num).toDouble(),
         rotation: (j['r'] as num).toDouble(),
+        sourcePhotoId: j['src'] as String?,
+        cutTolerance: (j['tol'] as num?)?.toDouble() ?? .12,
       );
 }
 
@@ -133,7 +160,11 @@ class CoverDesign {
     this.element,
     this.designerNotes = '',
     this.namePos = const NamePos(),
+    this.named,
   });
+
+  /// Name shown (and printed) on the cover of a book ordered without a name.
+  static const plainName = 'نسيم';
 
   final CoverMode mode;
   final String childName;
@@ -142,6 +173,17 @@ class CoverDesign {
   final CoverElement? element;
   final String designerNotes;
   final NamePos namePos;
+
+  /// The customer's choice before designing: true = with the child's name
+  /// (paid), false = without a name (cover shows [plainName], locked),
+  /// null = not asked yet. Older drafts with a name count as true.
+  final bool? named;
+  bool? get nameChoice => named ?? (childName.trim().isNotEmpty || mode == CoverMode.designer ? true : null);
+  bool get plain => named == false;
+
+  /// The name charge applies: a typed name, or «باسم طفلك» chosen (the name
+  /// may be an uploaded picture). «اتركه لذوقكم» has its own charge.
+  bool get chargesName => mode != CoverMode.designer && (named == true || childName.trim().isNotEmpty);
 
   CoverDesign copyWith({
     CoverMode? mode,
@@ -152,6 +194,7 @@ class CoverDesign {
     bool clearElement = false,
     String? designerNotes,
     NamePos? namePos,
+    bool? named,
   }) =>
       CoverDesign(
         mode: mode ?? this.mode,
@@ -161,9 +204,11 @@ class CoverDesign {
         element: clearElement ? null : (element ?? this.element),
         designerNotes: designerNotes ?? this.designerNotes,
         namePos: namePos ?? this.namePos,
+        named: named ?? this.named,
       );
 
   Map<String, dynamic> toJson() => {
+        if (named != null) 'named': named,
         'mode': mode.name,
         'name': childName,
         'font': font,
@@ -185,6 +230,7 @@ class CoverDesign {
         namePos: j['name_pos'] is Map
             ? NamePos.fromJson(Map<String, dynamic>.from(j['name_pos'] as Map))
             : const NamePos(),
+        named: j['named'] as bool?,
       );
 }
 

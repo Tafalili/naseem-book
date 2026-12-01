@@ -34,7 +34,7 @@ class Readiness {
       if (pageEmpty) empty.add(p.pageNumber);
     }
     return Readiness(
-      nameMissing: needsName && d.cover.childName.trim().isEmpty,
+      nameMissing: needsName && !d.cover.plain && d.cover.childName.trim().isEmpty && !(d.cover.element?.isCutOut ?? false),
       emptyPages: empty,
       emptySlots: emptySlots,
       totalSlots: total,

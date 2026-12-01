@@ -99,3 +99,102 @@ Future<Uint8List> blobBytes(web.Blob b) async =>
 
 /// Encodes a canvas as JPEG with the browser's encoder.
 Future<web.Blob> canvasToJpeg(web.HTMLCanvasElement canvas, double quality) => _toJpeg(canvas, quality);
+
+/// Turns a white (or near-white) background transparent, for a name or
+/// sticker designed on a white page. [tolerance] 0..1: higher also clears
+/// light grey shadows and paper texture. Soft edges are kept, and the white
+/// halo is removed from edge pixels so the letters print clean on any cover.
+/// The result is trimmed to the drawing and encoded as PNG.
+Future<CompressedPhoto> removeWhiteBackground(Uint8List src,
+    {double tolerance = .12, int previewSide = 1000}) async {
+  final url = web.URL.createObjectURL(web.Blob([src.toJS].toJS));
+  try {
+    final img = web.HTMLImageElement()..src = url;
+    await img.decode().toDart;
+    final w = img.naturalWidth, h = img.naturalHeight;
+    final canvas = _draw(img, w, h);
+    final ctx = canvas.getContext('2d') as web.CanvasRenderingContext2D;
+    final data = ctx.getImageData(0, 0, w, h);
+    final px = data.data.toDart;
+
+    // "Ink" = how far a pixel is from white (darkest channel).
+    // Below t0: background (transparent). Above t1: fully opaque.
+    final t0 = 8 + tolerance * 110, t1 = t0 + 70;
+    var minX = w, minY = h, maxX = -1, maxY = -1;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        final i = (y * w + x) * 4;
+        final r = px[i], g = px[i + 1], b = px[i + 2];
+        final ink = 255 - math.min(r, math.min(g, b));
+        double a = ((ink - t0) / (t1 - t0)).clamp(0.0, 1.0);
+        a *= px[i + 3] / 255;
+        if (a <= 0) {
+          px[i + 3] = 0;
+          continue;
+        }
+        if (a < 1) {
+          // Un-mix the white: c = a*fg + (1-a)*255  =>  fg = (c - (1-a)*255) / a
+          final k = (1 - a) * 255;
+          px[i] = ((r - k) / a).round().clamp(0, 255);
+          px[i + 1] = ((g - k) / a).round().clamp(0, 255);
+          px[i + 2] = ((b - k) / a).round().clamp(0, 255);
+        }
+        px[i + 3] = (a * 255).round();
+        if (a > .03) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) throw StateError('empty');
+    ctx.putImageData(data, 0, 0);
+
+    // Trim to the drawing, with a small margin.
+    final m = (math.max(maxX - minX, maxY - minY) * .02).round() + 2;
+    final cx = math.max(0, minX - m), cy = math.max(0, minY - m);
+    final cw = math.min(w, maxX + m + 1) - cx, ch = math.min(h, maxY + m + 1) - cy;
+    var ow = cw, oh = ch;
+    late web.HTMLCanvasElement out;
+    late web.Blob full;
+    // Order photos are limited to 5 MB: shrink the PNG until it fits.
+    for (var attempt = 0; attempt < 6; attempt++) {
+      out = web.HTMLCanvasElement()
+        ..width = ow
+        ..height = oh;
+      final octx = out.getContext('2d') as web.CanvasRenderingContext2D;
+      octx.imageSmoothingQuality = 'high';
+      octx.drawImage(canvas, cx.toDouble(), cy.toDouble(), cw.toDouble(), ch.toDouble(), 0, 0,
+          ow.toDouble(), oh.toDouble());
+      full = await _toPng(out);
+      if (full.size <= 4500000) break;
+      ow = (ow * .8).round();
+      oh = (oh * .8).round();
+    }
+
+    final pk = math.min(1.0, previewSide / math.max(ow, oh));
+    final pv = web.HTMLCanvasElement()
+      ..width = math.max(1, (ow * pk).round())
+      ..height = math.max(1, (oh * pk).round());
+    final pctx = pv.getContext('2d') as web.CanvasRenderingContext2D;
+    pctx.imageSmoothingQuality = 'high';
+    pctx.drawImage(out, 0, 0, pv.width.toDouble(), pv.height.toDouble());
+    return CompressedPhoto(full, await _toPng(pv), ow, oh);
+  } finally {
+    web.URL.revokeObjectURL(url);
+  }
+}
+
+Future<web.Blob> _toPng(web.HTMLCanvasElement canvas) {
+  final c = Completer<web.Blob>();
+  canvas.toBlob(
+    ((web.Blob? b) => b == null ? c.completeError(StateError('encode failed')) : c.complete(b)).toJS,
+    'image/png',
+  );
+  return c.future;
+}
+
+/// True when [bytes] start with the PNG signature.
+bool isPng(Uint8List bytes) =>
+    bytes.length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;

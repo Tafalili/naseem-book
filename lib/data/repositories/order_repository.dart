@@ -35,10 +35,11 @@ class OrderRepository {
 
   String? get uid => _db.auth.currentUser?.id;
 
-  Future<void> uploadPhoto(String path, Uint8List bytes) => _db.storage.from('order-photos').uploadBinary(
+  Future<void> uploadPhoto(String path, Uint8List bytes, {String contentType = 'image/jpeg'}) =>
+      _db.storage.from('order-photos').uploadBinary(
         path,
         bytes,
-        fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: true),
+        fileOptions: FileOptions(contentType: contentType, upsert: true),
       );
 
   Future<({String id, String code})> submit(Map<String, dynamic> payload) async {

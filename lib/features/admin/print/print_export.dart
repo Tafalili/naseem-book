@@ -11,6 +11,7 @@ import 'package:web/web.dart' as web;
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/typography.dart';
 import '../../../data/models/page_template.dart';
+import '../../editor/draft/book_draft.dart' show CoverDesign;
 import '../../editor/draft/image_tools.dart';
 import '../data/admin_repository.dart';
 import '../../../core/theme/lazy_fonts.dart';
@@ -116,9 +117,10 @@ Future<ui.Image> renderSheet(PrintBook pb, PageTemplate t) async {
 
   // texts
   final cover = pb.book.cover;
-  final name = pb.book.childName;
   for (final ts in t.textSlots) {
     if (ts.kind == TextKind.childName) {
+      // A book ordered without a name keeps the plain «نسيم» cover.
+      final name = pb.book.childName.isEmpty && t.isCover ? CoverDesign.plainName : pb.book.childName;
       if (name.isEmpty) continue;
       // the customer may have moved / resized the name on the cover (cover.name_pos)
       final np = t.isCover && cover['name_pos'] is Map ? cover['name_pos'] as Map : const {};
