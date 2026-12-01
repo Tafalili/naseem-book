@@ -8,6 +8,7 @@ import '../../core/theme/tokens.dart';
 import '../../data/models/page_template.dart';
 import '../../data/repositories/catalog_repository.dart';
 import '../../data/storage_urls.dart';
+import '../editor/widgets/page_canvas.dart' show Manipulator;
 import '../editor/draft/image_tools.dart';
 import 'admin_shell.dart';
 import 'data/admin_repository.dart';
@@ -425,6 +426,7 @@ class _Canvas extends StatelessWidget {
                 ),
                 for (final s in photos)
                   _SlotBox(
+                    key: ValueKey(s.id),
                     k: k,
                     id: s.id,
                     rect: Rect.fromLTWH(s.x, s.y, s.w, s.h),
@@ -440,6 +442,7 @@ class _Canvas extends StatelessWidget {
                   ),
                 for (final s in texts)
                   _SlotBox(
+                    key: ValueKey(s.id),
                     k: k,
                     id: s.id,
                     rect: Rect.fromLTWH(s.x, s.y, s.w, s.h),
@@ -460,8 +463,9 @@ class _Canvas extends StatelessWidget {
   }
 }
 
-class _SlotBox extends StatelessWidget {
+class _SlotBox extends StatefulWidget {
   const _SlotBox({
+    super.key,
     required this.k,
     required this.id,
     required this.rect,
@@ -488,10 +492,23 @@ class _SlotBox extends StatelessWidget {
   final Size bounds;
   final SlotShape shape;
 
+  @override
+  State<_SlotBox> createState() => _SlotBoxState();
+}
+
+/// Dragging follows the finger exactly: the new rect is computed from where
+/// the drag started (not by adding small deltas to a rect that may not have
+/// been rebuilt yet), shown locally while dragging, and saved once at the end.
+/// The eager recognizer wins over the page scroll on phones.
+class _SlotBoxState extends State<_SlotBox> {
   static const _minMm = 5.0;
   static const _handle = 16.0;
 
+  Rect? _live, _startRect;
+  Offset _startPoint = Offset.zero;
+
   Rect _clamp(Rect r) {
+    final bounds = widget.bounds;
     final w = r.width.clamp(_minMm, bounds.width);
     final h = r.height.clamp(_minMm, bounds.height);
     final x = r.left.clamp(-w / 2, bounds.width - w / 2);
@@ -499,20 +516,45 @@ class _SlotBox extends StatelessWidget {
     return Rect.fromLTWH(x, y, w, h);
   }
 
+  void _start(Offset p) {
+    _startRect = widget.rect;
+    _startPoint = p;
+    widget.onSelect();
+  }
+
+  /// [apply] maps (start rect, finger movement in mm) to the new rect.
+  void _update(Offset p, Rect Function(Rect r, Offset d) apply) {
+    final r0 = _startRect;
+    if (r0 == null) return;
+    setState(() => _live = _clamp(apply(r0, (p - _startPoint) / widget.k)));
+  }
+
+  void _end() {
+    final r = _live;
+    setState(() {
+      _live = null;
+      _startRect = null;
+    });
+    if (r != null && r != widget.rect) widget.onChanged(r);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final k = widget.k, color = widget.color, selected = widget.selected;
+    final rect = _live ?? widget.rect;
     final border = selected ? 2.5 : 1.5;
-    final radius = switch (shape) {
+    final radius = switch (widget.shape) {
       SlotShape.rect => BorderRadius.zero,
-      SlotShape.rounded => BorderRadius.circular(radiusMm * k),
+      SlotShape.rounded => BorderRadius.circular(widget.radiusMm * k),
       SlotShape.ellipse => BorderRadius.all(Radius.elliptical(rect.width * k / 2, rect.height * k / 2)),
     };
 
-    Widget handle(Alignment a, void Function(Offset d) drag) => Align(
+    Widget handle(Alignment a, Rect Function(Rect r, Offset d) apply) => Align(
           alignment: a,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onPanUpdate: (d) => drag(d.delta / k),
+          child: Manipulator(
+            onStart: (d) => _start(d.focalPoint),
+            onUpdate: (d) => _update(d.focalPoint, apply),
+            onEnd: _end,
             child: MouseRegion(
               cursor: SystemMouseCursors.resizeUpLeftDownRight,
               child: Container(
@@ -534,17 +576,18 @@ class _SlotBox extends StatelessWidget {
       width: rect.width * k + _handle,
       height: rect.height * k + _handle,
       child: Transform.rotate(
-        angle: rotation * math.pi / 180,
+        angle: widget.rotation * math.pi / 180,
         child: Stack(children: [
           Positioned.fill(
             left: _handle / 2,
             top: _handle / 2,
             right: _handle / 2,
             bottom: _handle / 2,
-            child: GestureDetector(
-              onTap: onSelect,
-              onPanStart: (_) => onSelect(),
-              onPanUpdate: (d) => onChanged(_clamp(rect.shift(d.delta / k))),
+            child: Manipulator(
+              onTap: widget.onSelect,
+              onStart: (d) => _start(d.focalPoint),
+              onUpdate: (d) => _update(d.focalPoint, (r, m) => r.shift(m)),
+              onEnd: _end,
               child: MouseRegion(
                 cursor: SystemMouseCursors.move,
                 child: Container(
@@ -558,7 +601,7 @@ class _SlotBox extends StatelessWidget {
                     fit: BoxFit.scaleDown,
                     child: Padding(
                       padding: const EdgeInsets.all(4),
-                      child: Text(label,
+                      child: Text(widget.label,
                           style: const TextStyle(fontSize: 12, color: NColors.ink, fontWeight: FontWeight.w600)),
                     ),
                   ),
@@ -567,10 +610,10 @@ class _SlotBox extends StatelessWidget {
             ),
           ),
           if (selected) ...[
-            handle(Alignment.topLeft, (d) => onChanged(_clamp(Rect.fromLTRB(rect.left + d.dx, rect.top + d.dy, rect.right, rect.bottom)))),
-            handle(Alignment.topRight, (d) => onChanged(_clamp(Rect.fromLTRB(rect.left, rect.top + d.dy, rect.right + d.dx, rect.bottom)))),
-            handle(Alignment.bottomLeft, (d) => onChanged(_clamp(Rect.fromLTRB(rect.left + d.dx, rect.top, rect.right, rect.bottom + d.dy)))),
-            handle(Alignment.bottomRight, (d) => onChanged(_clamp(Rect.fromLTRB(rect.left, rect.top, rect.right + d.dx, rect.bottom + d.dy)))),
+            handle(Alignment.topLeft, (r, d) => Rect.fromLTRB(r.left + d.dx, r.top + d.dy, r.right, r.bottom)),
+            handle(Alignment.topRight, (r, d) => Rect.fromLTRB(r.left, r.top + d.dy, r.right + d.dx, r.bottom)),
+            handle(Alignment.bottomLeft, (r, d) => Rect.fromLTRB(r.left + d.dx, r.top, r.right, r.bottom + d.dy)),
+            handle(Alignment.bottomRight, (r, d) => Rect.fromLTRB(r.left, r.top, r.right + d.dx, r.bottom + d.dy)),
           ],
         ]),
       ),
