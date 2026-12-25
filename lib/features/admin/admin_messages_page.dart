@@ -1,0 +1,399 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:web/web.dart' as web;
+
+import '../../core/theme/tokens.dart';
+import 'admin_shell.dart';
+import 'data/admin_repository.dart';
+import 'data/ig_repository.dart';
+
+enum _Show { all, open, optedOut }
+
+/// Instagram inbox: conversations on one side, the open one on the other.
+class AdminMessagesPage extends ConsumerStatefulWidget {
+  const AdminMessagesPage({super.key, this.contactId});
+  final String? contactId;
+
+  @override
+  ConsumerState<AdminMessagesPage> createState() => _AdminMessagesPageState();
+}
+
+class _AdminMessagesPageState extends ConsumerState<AdminMessagesPage> {
+  _Show _show = _Show.all;
+  String _query = '';
+
+  bool _matches(IgContact c) {
+    final inTab = switch (_show) {
+      _Show.all => true,
+      _Show.open => c.windowLeft != null && !c.optedOut,
+      _Show.optedOut => c.optedOut,
+    };
+    if (!inTab) return false;
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return [c.title, c.username, c.lastBody, c.whatsapp, ...c.tags].any((v) => (v ?? '').toLowerCase().contains(q));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final id = widget.contactId;
+    final inbox = ref.watch(igInboxProvider);
+
+    return inbox.when(
+      skipError: inbox.hasValue,
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (_, _) => Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('تعذّر تحميل الرسائل.'),
+          TextButton(onPressed: () => ref.invalidate(igInboxProvider), child: const Text('إعادة المحاولة')),
+        ]),
+      ),
+      data: (all) {
+        final selected = all.where((c) => c.id == id).firstOrNull;
+        final thread = selected == null
+            ? Center(child: Text(id == null ? 'اختر محادثة لعرضها.' : 'المحادثة غير موجودة.'))
+            : _Thread(key: ValueKey(selected.id), contact: selected, showBack: !wide);
+        if (!wide) return id == null ? _list(all, id) : thread;
+        return Row(children: [
+          SizedBox(width: 360, child: _list(all, id)),
+          const VerticalDivider(width: 1, color: NColors.line),
+          Expanded(child: thread),
+        ]);
+      },
+    );
+  }
+
+  Widget _list(List<IgContact> all, String? selectedId) {
+    final t = Theme.of(context).textTheme;
+    final rows = all.where(_matches).toList();
+    final open = all.where((c) => c.windowLeft != null && !c.optedOut).length;
+    final out = all.where((c) => c.optedOut).length;
+
+    Widget chip(_Show s, String label, int n) => ChoiceChip(
+          label: Text('$label ($n)'),
+          selected: _show == s,
+          onSelected: (_) => setState(() => _show = s),
+        );
+
+    return ListView(
+      padding: const EdgeInsets.all(NSpace.md),
+      children: [
+        Row(children: [
+          Expanded(child: Text('رسائل إنستغرام', style: t.headlineSmall)),
+          IconButton(
+            tooltip: 'تحديث',
+            onPressed: () => ref.invalidate(igInboxProvider),
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ]),
+        const SizedBox(height: NSpace.sm),
+        TextField(
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search_rounded),
+            hintText: 'بحث بالاسم أو الوسم أو نص آخر رسالة',
+          ),
+          onChanged: (v) => setState(() => _query = v),
+        ),
+        const SizedBox(height: NSpace.md),
+        Wrap(spacing: NSpace.sm, runSpacing: NSpace.sm, children: [
+          chip(_Show.all, 'الكل', all.length),
+          chip(_Show.open, 'ضمن 24 ساعة', open),
+          chip(_Show.optedOut, 'أوقفوا الرسائل', out),
+        ]),
+        const SizedBox(height: NSpace.md),
+        if (rows.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(NSpace.xl),
+            child: Text(
+              all.isEmpty ? 'لا توجد رسائل بعد. ستظهر هنا الرسائل الجديدة بعد ربط إنستغرام.' : 'لا توجد محادثات هنا.',
+              textAlign: TextAlign.center,
+              style: t.bodyLarge,
+            ),
+          ),
+        for (final c in rows) _ContactTile(contact: c, selected: c.id == selectedId),
+      ],
+    );
+  }
+}
+
+/// How long is left to reply.
+class _WindowLabel extends StatelessWidget {
+  const _WindowLabel(this.contact);
+  final IgContact contact;
+
+  @override
+  Widget build(BuildContext context) {
+    final left = contact.windowLeft;
+    final (text, color) = contact.optedOut
+        ? ('أوقف الرسائل', NColors.danger)
+        : left == null
+            ? ('انتهت المهلة', NColors.inkMuted)
+            : left.inHours >= 1
+                ? ('باقي ${left.inHours} س', left.inHours < 4 ? NColors.warning : NColors.success)
+                : ('باقي ${left.inMinutes} د', NColors.danger);
+    return Text(text, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color));
+  }
+}
+
+class _ContactTile extends StatelessWidget {
+  const _ContactTile({required this.contact, required this.selected});
+  final IgContact contact;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = contact;
+    final body = (c.lastBody ?? '').trim();
+    final preview = body.isNotEmpty ? body : (c.lastHasAttachment ? '📎 مرفق' : '');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: NSpace.sm),
+      child: Material(
+        color: selected ? NColors.sageSoft : NColors.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(NRadius.md),
+          side: BorderSide(color: NColors.line),
+        ),
+        child: InkWell(
+          borderRadius: const BorderRadius.all(NRadius.md),
+          onTap: () => context.go(AdminRoutes.message(c.id)),
+          child: Padding(
+            padding: const EdgeInsets.all(NSpace.md),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text(c.title, overflow: TextOverflow.ellipsis, style: t.titleSmall)),
+                const SizedBox(width: NSpace.sm),
+                _WindowLabel(c),
+              ]),
+              const SizedBox(height: 2),
+              Text('${c.lastIsMine ? 'أنت: ' : ''}$preview',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyMedium),
+              if (c.lastAt != null) Text(shortDate(c.lastAt!), style: t.bodySmall),
+              if (c.tags.isNotEmpty)
+                Text(c.tags.map((x) => '#$x').join('  '),
+                    overflow: TextOverflow.ellipsis, style: t.labelSmall?.copyWith(color: NColors.sageDark)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Thread extends ConsumerWidget {
+  const _Thread({super.key, required this.contact, required this.showBack});
+  final IgContact contact;
+  final bool showBack;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = Theme.of(context).textTheme;
+    final c = contact;
+    final messages = ref.watch(igThreadProvider(c.id));
+    final hasUser = (c.username ?? '').isNotEmpty;
+
+    return Column(children: [
+      Container(
+        color: NColors.surface,
+        padding: const EdgeInsets.symmetric(horizontal: NSpace.md, vertical: NSpace.sm),
+        child: Row(children: [
+          if (showBack)
+            IconButton(
+              tooltip: 'رجوع',
+              onPressed: () => context.go(AdminRoutes.messages),
+              icon: const Icon(Icons.arrow_back_rounded),
+            ),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(c.title, overflow: TextOverflow.ellipsis, style: t.titleMedium),
+              _WindowLabel(c),
+              if (c.adId != null) Text('من الإعلان ${c.adId}', overflow: TextOverflow.ellipsis, style: t.bodySmall),
+            ]),
+          ),
+          IconButton(
+            tooltip: 'بيانات الزبون',
+            onPressed: () => showDialog<void>(context: context, builder: (_) => _ContactDialog(contact: c)),
+            icon: const Icon(Icons.edit_note_rounded),
+          ),
+          if (hasUser)
+            IconButton(
+              tooltip: 'الرد من إنستغرام',
+              onPressed: () => web.window.open('https://ig.me/m/${Uri.encodeComponent(c.username!)}', '_blank'),
+              icon: const Icon(Icons.open_in_new_rounded),
+            ),
+        ]),
+      ),
+      const Divider(height: 1, color: NColors.line),
+      Expanded(
+        child: messages.when(
+          skipError: messages.hasValue,
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (_, _) => Center(
+            child: TextButton(
+              onPressed: () => ref.invalidate(igThreadProvider(c.id)),
+              child: const Text('تعذّر تحميل المحادثة. إعادة المحاولة'),
+            ),
+          ),
+          data: (rows) => rows.isEmpty
+              ? const Center(child: Text('لا توجد رسائل محفوظة.'))
+              : ListView.builder(
+                  reverse: true,
+                  padding: const EdgeInsets.all(NSpace.md),
+                  itemCount: rows.length,
+                  itemBuilder: (_, i) => _Bubble(message: rows[i]),
+                ),
+        ),
+      ),
+    ]);
+  }
+}
+
+class _Bubble extends StatelessWidget {
+  const _Bubble({required this.message});
+  final IgMessage message;
+
+  static String _kind(String type) => switch (type) {
+        'image' => 'صورة',
+        'video' || 'ig_reel' || 'reel' => 'فيديو',
+        'audio' => 'رسالة صوتية',
+        'share' || 'ig_post' => 'منشور',
+        'story_mention' => 'إشارة في قصة',
+        _ => 'مرفق',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final m = message;
+    final body = (m.body ?? '').trim();
+    return Align(
+      alignment: m.mine ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 480),
+        margin: const EdgeInsets.only(bottom: NSpace.sm),
+        padding: const EdgeInsets.symmetric(horizontal: NSpace.md, vertical: NSpace.sm),
+        decoration: BoxDecoration(
+          color: m.mine ? NColors.sageSoft : NColors.surface,
+          borderRadius: const BorderRadius.all(NRadius.md),
+          border: Border.all(color: NColors.line),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          if (body.isNotEmpty) SelectableText(body, style: t.bodyMedium),
+          for (final a in m.attachments)
+            if ((a.url ?? '').startsWith('https://'))
+              TextButton.icon(
+                onPressed: () => web.window.open(a.url!, '_blank', 'noopener'),
+                icon: const Icon(Icons.attach_file_rounded, size: 18),
+                label: Text('فتح ${_kind(a.type)}'),
+              )
+            else
+              Text('📎 ${_kind(a.type)}', style: t.bodyMedium),
+          if (body.isEmpty && m.attachments.isEmpty)
+            Text('رسالة غير مدعومة. افتحها من إنستغرام.', style: t.bodySmall),
+          Text(shortDate(m.at), style: t.bodySmall),
+        ]),
+      ),
+    );
+  }
+}
+
+class _ContactDialog extends ConsumerStatefulWidget {
+  const _ContactDialog({required this.contact});
+  final IgContact contact;
+  @override
+  ConsumerState<_ContactDialog> createState() => _ContactDialogState();
+}
+
+class _ContactDialogState extends ConsumerState<_ContactDialog> {
+  late final _tags = TextEditingController(text: widget.contact.tags.join('، '));
+  late final _notes = TextEditingController(text: widget.contact.notes ?? '');
+  late final _wa = TextEditingController(text: widget.contact.whatsapp ?? '');
+  late bool _waOk = widget.contact.whatsappOptIn;
+  late bool _out = widget.contact.optedOut;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _tags.dispose();
+    _notes.dispose();
+    _wa.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final wa = _wa.text.trim();
+    if (_waOk && wa.isEmpty) {
+      setState(() => _error = 'اكتب رقم الواتساب أولاً.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref.read(igRepositoryProvider).saveContact(
+            widget.contact.id,
+            tags: _tags.text.split(RegExp('[,،]')).map((s) => s.trim()).where((s) => s.isNotEmpty).toSet().toList(),
+            notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
+            whatsapp: wa.isEmpty ? null : wa,
+            whatsappOptIn: _waOk,
+            optedOut: _out,
+          );
+      ref.invalidate(igInboxProvider);
+      if (mounted) Navigator.of(context).pop();
+    } on AdminFailure catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'تعذّر الحفظ. تحقق من الاتصال.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.contact.title),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+              controller: _tags,
+              decoration: const InputDecoration(labelText: 'الوسوم', helperText: 'افصل بينها بفاصلة'),
+            ),
+            const SizedBox(height: NSpace.md),
+            TextField(controller: _notes, maxLines: 3, decoration: const InputDecoration(labelText: 'ملاحظات')),
+            const SizedBox(height: NSpace.md),
+            TextField(
+              controller: _wa,
+              keyboardType: TextInputType.phone,
+              textDirection: TextDirection.ltr,
+              decoration: const InputDecoration(labelText: 'رقم الواتساب'),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _waOk,
+              onChanged: (v) => setState(() => _waOk = v ?? false),
+              title: const Text('وافق على استلام العروض عبر الواتساب'),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _out,
+              onChanged: (v) => setState(() => _out = v ?? false),
+              title: const Text('لا يريد رسائل جماعية'),
+            ),
+            if (_error != null) Text(_error!, style: const TextStyle(color: NColors.danger)),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: _busy ? null : () => Navigator.of(context).pop(), child: const Text('إلغاء')),
+        FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'جارٍ الحفظ…' : 'حفظ')),
+      ],
+    );
+  }
+}
