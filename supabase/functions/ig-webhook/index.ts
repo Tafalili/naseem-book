@@ -1,7 +1,8 @@
 // Instagram webhook (Meta -> here): stores incoming and outgoing DMs in ig_* tables.
 // Receive only: this function never sends anything to a customer.
 // Auth: Meta's X-Hub-Signature-256 over the raw body (verify_jwt is off).
-// Secrets: IG_VERIFY_TOKEN, IG_APP_SECRET, IG_TOKEN (optional, for usernames).
+// Meta setup: "Instagram API with Unified Login" (graph.facebook.com, system user token).
+// Secrets: IG_VERIFY_TOKEN, IG_APP_SECRET (App settings > Basic), IG_TOKEN (optional, for usernames).
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 
 type Row = Record<string, unknown>;
@@ -84,8 +85,7 @@ export function parse(payload: Row): Item[] {
 // deno-lint-ignore no-explicit-any
 async function fillUsernames(db: any, ids: string[], token: string) {
   const { data } = await db.from("ig_contacts").select("igsid").in("igsid", ids).is("username", null);
-  const version = Deno.env.get("IG_API_VERSION");
-  const base = `https://graph.instagram.com/${version ? `${version}/` : ""}`;
+  const base = `https://graph.facebook.com/${Deno.env.get("IG_API_VERSION") ?? "v27.0"}/`;
   for (const { igsid } of data ?? []) {
     try {
       const res = await fetch(`${base}${encodeURIComponent(igsid)}?fields=name,username`, {
