@@ -85,6 +85,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 NoTransitionPage(child: _AdminLoader(location: s.uri.path, orderId: s.pathParameters['id'])),
           ),
           GoRoute(
+            path: 'messages',
+            pageBuilder: (_, s) => NoTransitionPage(child: _AdminLoader(location: s.uri.path)),
+          ),
+          GoRoute(
+            path: 'messages/:id',
+            pageBuilder: (_, s) =>
+                NoTransitionPage(child: _AdminLoader(location: s.uri.path, contactId: s.pathParameters['id'])),
+          ),
+          GoRoute(
             path: 'products',
             pageBuilder: (_, s) => NoTransitionPage(child: _AdminLoader(location: s.uri.path)),
           ),
@@ -105,9 +114,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 final _adminLib = admin.loadLibrary();
 
 class _AdminLoader extends StatelessWidget {
-  const _AdminLoader({required this.location, this.orderId});
+  const _AdminLoader({required this.location, this.orderId, this.contactId});
   final String location;
   final String? orderId;
+  final String? contactId;
 
   @override
   Widget build(BuildContext context) => FutureBuilder<void>(
@@ -119,7 +129,7 @@ class _AdminLoader extends StatelessWidget {
           if (snap.connectionState != ConnectionState.done) {
             return const Scaffold(body: Center(child: CircularProgressIndicator()));
           }
-          return admin.adminPage(location, orderId: orderId);
+          return admin.adminPage(location, orderId: orderId, contactId: contactId);
         },
       );
 }

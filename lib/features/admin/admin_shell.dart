@@ -11,6 +11,8 @@ import 'data/admin_repository.dart';
 abstract final class AdminRoutes {
   static const orders = '/admin';
   static String order(String id) => '/admin/orders/$id';
+  static const messages = '/admin/messages';
+  static String message(String id) => '/admin/messages/$id';
   static const templates = '/admin/templates';
   static const products = '/admin/products';
   static const settings = '/admin/settings';
@@ -41,15 +43,17 @@ class _Frame extends ConsumerWidget {
 
   static const _items = [
     (AdminRoutes.orders, Icons.receipt_long_outlined, Icons.receipt_long_rounded, 'الطلبات'),
+    (AdminRoutes.messages, Icons.forum_outlined, Icons.forum_rounded, 'الرسائل'),
     (AdminRoutes.products, Icons.storefront_outlined, Icons.storefront_rounded, 'المنتجات'),
     (AdminRoutes.templates, Icons.dashboard_customize_outlined, Icons.dashboard_customize_rounded, 'القوالب'),
     (AdminRoutes.settings, Icons.tune_outlined, Icons.tune_rounded, 'الإعدادات'),
   ];
 
   int get _index {
-    if (location.startsWith(AdminRoutes.products)) return 1;
-    if (location.startsWith(AdminRoutes.templates)) return 2;
-    if (location.startsWith(AdminRoutes.settings)) return 3;
+    if (location.startsWith(AdminRoutes.messages)) return 1;
+    if (location.startsWith(AdminRoutes.products)) return 2;
+    if (location.startsWith(AdminRoutes.templates)) return 3;
+    if (location.startsWith(AdminRoutes.settings)) return 4;
     return 0;
   }
 
