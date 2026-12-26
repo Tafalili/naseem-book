@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,7 +30,11 @@ class AdminBroadcastPage extends ConsumerStatefulWidget {
 
 class _AdminBroadcastPageState extends ConsumerState<AdminBroadcastPage> {
   final _text = TextEditingController();
-  final _excluded = <String>{};
+  final _selected = <String>{}; // nobody is chosen until the admin does it
+  bool _blocked = false; // which list is shown
+  String _query = '';
+  String _searched = '';
+  Timer? _typing;
   bool _withStop = true;
   bool _busy = false;
   String? _error;
@@ -38,8 +43,17 @@ class _AdminBroadcastPageState extends ConsumerState<AdminBroadcastPage> {
 
   @override
   void dispose() {
+    _typing?.cancel();
     _text.dispose();
     super.dispose();
+  }
+
+  void _onQuery(String v) {
+    setState(() => _query = v.trim().toLowerCase());
+    _typing?.cancel();
+    _typing = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) setState(() => _searched = v.trim());
+    });
   }
 
   String get _body {
@@ -92,7 +106,7 @@ class _AdminBroadcastPageState extends ConsumerState<AdminBroadcastPage> {
       await ref.read(igRepositoryProvider).startBroadcast(a.id, a.body, a.to);
       _attempt = null;
       _text.clear();
-      _excluded.clear();
+      _selected.clear();
     } on AdminFailure catch (e) {
       _error = e.message;
     }
@@ -107,7 +121,11 @@ class _AdminBroadcastPageState extends ConsumerState<AdminBroadcastPage> {
     final eligible = ref.watch(igEligibleProvider);
     final history = ref.watch(igBroadcastsProvider);
     final people = eligible.value ?? const <IgEligible>[];
-    final to = people.where((e) => !_excluded.contains(e.id)).toList();
+    final to = people.where((e) => _selected.contains(e.id)).toList();
+    final shown = _query.isEmpty
+        ? people
+        : people.where((e) => '${e.title} ${e.tags.join(' ')}'.toLowerCase().contains(_query)).toList();
+    final total = ref.watch(igContactCountProvider).value;
     final running = (history.value ?? const <IgBroadcast>[]).any((b) => b.active);
     final used = igBytes(_body);
     final tooLong = used > igMaxBytes;
@@ -126,7 +144,7 @@ class _AdminBroadcastPageState extends ConsumerState<AdminBroadcastPage> {
               ),
               Expanded(child: Text('إرسال جماعي', style: t.headlineSmall)),
             ]),
-            Text('يصل فقط لمن راسلك خلال آخر 24 ساعة ولم يوقف الرسائل. هذا شرط إنستغرام.', style: t.bodyMedium),
+            Text('أنت تختار المستلمين. إنستغرام يسمح بمراسلة من كتب لك خلال آخر 24 ساعة فقط.', style: t.bodyMedium),
             const SizedBox(height: NSpace.md),
             TextField(
               controller: _text,
@@ -146,46 +164,73 @@ class _AdminBroadcastPageState extends ConsumerState<AdminBroadcastPage> {
             if (tooLong)
               Text('النص أطول من الحد المسموح في إنستغرام. اختصره.', style: t.bodySmall?.copyWith(color: NColors.danger)),
             const SizedBox(height: NSpace.md),
-            Row(children: [
-              Expanded(child: Text('المستلمون: ${to.length} من ${people.length}', style: t.titleMedium)),
-              TextButton(
-                onPressed: locked ? null : () => setState(_excluded.clear),
-                child: const Text('تحديد الكل'),
+            Text('المستلمون: ${to.length}', style: t.titleMedium),
+            const SizedBox(height: NSpace.sm),
+            TextField(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search_rounded),
+                hintText: 'ابحث عن زبون بالاسم أو الوسم',
               ),
-              TextButton(
-                onPressed: locked ? null : () => setState(() => _excluded.addAll(people.map((e) => e.id))),
-                child: const Text('إلغاء الكل'),
+              onChanged: _onQuery,
+            ),
+            const SizedBox(height: NSpace.sm),
+            Wrap(spacing: NSpace.sm, runSpacing: NSpace.sm, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              ChoiceChip(
+                label: Text('يمكن الإرسال لهم (${people.length})'),
+                selected: !_blocked,
+                onSelected: (_) => setState(() => _blocked = false),
               ),
+              ChoiceChip(
+                label: Text('خارج المهلة${total == null ? '' : ' (${max(0, total - people.length)})'}'),
+                selected: _blocked,
+                onSelected: (_) => setState(() => _blocked = true),
+              ),
+              if (!_blocked) ...[
+                TextButton(
+                  onPressed: locked ? null : () => setState(() => _selected.addAll(shown.map((e) => e.id))),
+                  child: const Text('تحديد الكل'),
+                ),
+                TextButton(
+                  onPressed: locked ? null : () => setState(_selected.clear),
+                  child: const Text('إلغاء الكل'),
+                ),
+              ],
             ]),
-            if (eligible.hasError && !eligible.hasValue)
+            const SizedBox(height: NSpace.sm),
+            if (_blocked)
+              _BlockedList(query: _searched, open: {for (final e in people) e.id})
+            else if (eligible.hasError && !eligible.hasValue)
               TextButton(
                 onPressed: () => ref.invalidate(igEligibleProvider),
                 child: const Text('تعذّر تحميل المستلمين. إعادة المحاولة'),
               )
             else if (eligible.isLoading && !eligible.hasValue)
               const LinearProgressIndicator()
-            else if (people.isEmpty)
-              Text('لا يوجد أحد ضمن المهلة الآن.', style: t.bodyMedium)
+            else if (shown.isEmpty)
+              Text(people.isEmpty ? 'لا يوجد أحد ضمن المهلة الآن.' : 'لا نتائج هنا. جرّب قائمة خارج المهلة.',
+                  style: t.bodyMedium)
             else
               SizedBox(
-                height: 280,
+                height: 320,
                 child: Material(
                   color: NColors.surface,
                   child: ListView.builder(
-                    itemCount: people.length,
+                    itemCount: shown.length,
                     itemBuilder: (_, i) {
-                      final e = people[i];
+                      final e = shown[i];
                       return CheckboxListTile(
                         dense: true,
-                        value: !_excluded.contains(e.id),
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: _selected.contains(e.id),
                         onChanged: locked
                             ? null
-                            : (v) => setState(() => v == true ? _excluded.remove(e.id) : _excluded.add(e.id)),
+                            : (v) => setState(() => v == true ? _selected.add(e.id) : _selected.remove(e.id)),
                         title: Text(e.title, overflow: TextOverflow.ellipsis),
                         subtitle: Text([
                           'تنتهي المهلة ${shortDate(e.closesAt)}',
+                          if (e.broadcastAt != null) 'وصلته رسالة جماعية ${shortDate(e.broadcastAt!)}',
                           ...e.tags.map((x) => '#$x'),
-                        ].join('  ')),
+                        ].join('  •  ')),
                       );
                     },
                   ),
@@ -226,6 +271,57 @@ class _AdminBroadcastPageState extends ConsumerState<AdminBroadcastPage> {
           ]),
         ),
       ),
+    ]);
+  }
+}
+
+/// Everyone else: visible and searchable, but Instagram does not allow writing to them now.
+class _BlockedList extends ConsumerWidget {
+  const _BlockedList({required this.query, required this.open});
+  final String query;
+  final Set<String> open;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = Theme.of(context).textTheme;
+    final found = ref.watch(query.isEmpty ? igInboxProvider(igInboxStep) : igSearchProvider(query));
+    final rows = (found.value ?? const <IgContact>[]).where((c) => !open.contains(c.id)).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(
+        'إنستغرام يمنع مراسلتهم حتى يكتبوا لك من جديد، وعندها ينتقلون إلى القائمة الأولى. '
+        '${query.isEmpty ? 'تظهر هنا الأحدث، والبحث يشمل الجميع.' : ''}',
+        style: t.bodySmall,
+      ),
+      const SizedBox(height: NSpace.sm),
+      if (found.isLoading && !found.hasValue) const LinearProgressIndicator(),
+      if (found.hasError && !found.hasValue) const Text('تعذّر تحميل القائمة.'),
+      if (found.hasValue && rows.isEmpty) const Text('لا نتائج.'),
+      if (rows.isNotEmpty)
+        SizedBox(
+          height: 320,
+          child: Material(
+            color: NColors.surface,
+            child: ListView.builder(
+              itemCount: rows.length,
+              itemBuilder: (_, i) {
+                final c = rows[i];
+                return ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.lock_outline_rounded, color: NColors.inkMuted),
+                  title: Text(c.title, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(c.optedOut
+                      ? 'أوقف الرسائل'
+                      : c.windowLeft != null
+                          ? 'رفض إنستغرام الإرسال له'
+                          : c.lastInboundAt == null
+                              ? 'لم يكتب لك'
+                              : 'آخر رسالة منه ${shortDate(c.lastInboundAt!)}'),
+                  onTap: () => context.go(AdminRoutes.message(c.id)),
+                );
+              },
+            ),
+          ),
+        ),
     ]);
   }
 }
