@@ -63,25 +63,13 @@ export function toItems(c: Conversation, account: string) {
   return { igsid, username, items: items.reverse() };
 }
 
-export async function handler(req: Request): Promise<Response> {
-  if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
-  const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
-    auth: { persistSession: false },
-  });
-  const { data: ok } = await db.rpc("order_events_config", {
-    p_secret: req.headers.get("x-order-events-secret") ?? "",
-  });
-  if (!ok) return new Response("forbidden", { status: 403 });
-  const token = Deno.env.get("IG_TOKEN")?.trim();
-  if (!token) return Response.json({ error: "IG_TOKEN missing" }, { status: 503 });
+const time = (v: string) => new Date(v.replace(/([+-]\d\d)(\d\d)$/, "$1:$2")).getTime();
 
-  const body = await req.json().catch(() => ({}));
-  const minutes = Math.min(Math.max(Number(body.minutes) || 15, 1), 60 * 24 * 30);
-  const since = Date.now() - minutes * 60_000;
-
-  let after = "";
+/** Reads up to `pages` pages, newest first. `next` is set when older conversations remain. */
+// deno-lint-ignore no-explicit-any
+async function pull(db: any, token: string, since: number, pages: number, after = "") {
   let conversations = 0, messages = 0;
-  for (let page = 0; page < 20; page++) {
+  for (let page = 0; page < pages; page++) {
     const q = new URLSearchParams({ platform: "instagram", fields: FIELDS, limit: "20" });
     if (after) q.set("after", after);
     const res = await fetch(`${BASE}/${ACCOUNT}/conversations?${q}`, {
@@ -92,19 +80,17 @@ export async function handler(req: Request): Promise<Response> {
     if (data.error) {
       const e = data.error;
       console.error("conversations failed", e.code, e.error_subcode, e.message);
-      return Response.json({ error: { code: e.code, sub: e.error_subcode, message: e.message }, conversations, messages }, { status: 502 });
+      return { conversations, messages, next: "", error: { code: e.code, sub: e.error_subcode, message: e.message } };
     }
     const list = (data.data ?? []) as Conversation[];
-    const fresh = list.filter((c) =>
-      new Date(c.updated_time.replace(/([+-]\d\d)(\d\d)$/, "$1:$2")).getTime() >= since
-    );
+    const fresh = list.filter((c) => time(c.updated_time) >= since);
     const parsed = fresh.map((c) => toItems(c, ACCOUNT));
     const items = parsed.flatMap((p) => p.items);
     if (items.length) {
       const { error } = await db.rpc("ig_ingest", { p_items: items });
       if (error) {
         console.error("ig_ingest failed", error.code, error.message);
-        return Response.json({ error: "ingest" }, { status: 500 });
+        return { conversations, messages, next: "", error: { message: "ingest" } };
       }
     }
     for (const p of parsed) {
@@ -115,9 +101,51 @@ export async function handler(req: Request): Promise<Response> {
     conversations += fresh.length;
     messages += items.length;
     after = data.paging?.next ? data.paging?.cursors?.after ?? "" : "";
-    if (!after || fresh.length < list.length) break; // newest first: the rest is older
+    if (!after || fresh.length < list.length) return { conversations, messages, next: "" }; // the rest is older
   }
-  return Response.json({ conversations, messages });
+  return { conversations, messages, next: after };
+}
+
+const MAX_HOPS = 100;
+
+/** Whole history in the background: five pages, then the function calls itself for the next five. */
+// deno-lint-ignore no-explicit-any
+async function pullAll(db: any, token: string, secret: string, after: string, hop: number) {
+  const r = await pull(db, token, 0, 5, after);
+  console.log("full sync", hop, r.conversations, r.messages, r.error ? "error" : r.next ? "more" : "done");
+  if (!r.next || hop >= MAX_HOPS) return;
+  const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/ig-sync`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-order-events-secret": secret },
+    body: JSON.stringify({ full: true, after: r.next, hop: hop + 1 }),
+  });
+  if (!res.ok) console.error("full sync stopped", hop, res.status);
+}
+
+// POST { minutes }      -> recent conversations, answered when stored
+// POST { full: true }   -> whole history, answered at once, runs in the background
+export async function handler(req: Request): Promise<Response> {
+  if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
+  const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+    auth: { persistSession: false },
+  });
+  const secret = req.headers.get("x-order-events-secret") ?? "";
+  const { data: ok } = await db.rpc("order_events_config", { p_secret: secret });
+  if (!ok) return new Response("forbidden", { status: 403 });
+  const token = Deno.env.get("IG_TOKEN")?.trim();
+  if (!token) return Response.json({ error: "IG_TOKEN missing" }, { status: 503 });
+
+  const body = await req.json().catch(() => ({}));
+  if (body.full === true) {
+    const job = pullAll(db, token, secret, String(body.after ?? ""), Number(body.hop) || 0)
+      .catch((e) => console.error("full sync failed", (e as Error).name));
+    // deno-lint-ignore no-explicit-any
+    (globalThis as any).EdgeRuntime?.waitUntil(job);
+    return Response.json({ started: true }, { status: 202 });
+  }
+  const minutes = Math.min(Math.max(Number(body.minutes) || 15, 1), 60 * 24 * 30);
+  const { next: _, ...r } = await pull(db, token, Date.now() - minutes * 60_000, 20);
+  return Response.json(r, { status: r.error ? 502 : 200 });
 }
 
 if (import.meta.main) Deno.serve(handler);
