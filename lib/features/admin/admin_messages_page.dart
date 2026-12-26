@@ -118,16 +118,19 @@ class _AdminMessagesPageState extends ConsumerState<AdminMessagesPage> {
         Row(children: [
           Expanded(child: Text('رسائل إنستغرام', style: t.headlineSmall)),
           IconButton(
-            tooltip: 'إرسال جماعي',
-            onPressed: () => context.go(AdminRoutes.broadcast),
-            icon: const Icon(Icons.campaign_outlined),
-          ),
-          IconButton(
             tooltip: 'تحديث',
             onPressed: () => ref.invalidate(igInboxProvider(_limit)),
             icon: const Icon(Icons.refresh_rounded),
           ),
         ]),
+        const SizedBox(height: NSpace.sm),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton(
+            onPressed: () => context.go(AdminRoutes.broadcast),
+            child: const Text('إرسال جماعي'),
+          ),
+        ),
         const SizedBox(height: NSpace.sm),
         TextField(
           decoration: const InputDecoration(
@@ -410,6 +413,7 @@ class _Bubble extends StatelessWidget {
         'share' || 'ig_post' => 'منشور',
         'story_mention' => 'إشارة في قصة',
         'story' => 'قصة',
+        'template' => 'رسالة بأزرار',
         _ => 'مرفق',
       };
 
