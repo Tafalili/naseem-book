@@ -261,6 +261,7 @@ class _Thread extends ConsumerWidget {
     final c = contact;
     final messages = ref.watch(igThreadProvider(c.id));
     final hasUser = (c.username ?? '').isNotEmpty;
+    final product = ref.watch(igProductProvider(c.id));
 
     return Column(children: [
       Container(
@@ -277,7 +278,9 @@ class _Thread extends ConsumerWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(c.title, overflow: TextOverflow.ellipsis, style: t.titleMedium),
               _WindowLabel(c),
-              if (c.adId != null) Text('من الإعلان ${c.adId}', overflow: TextOverflow.ellipsis, style: t.bodySmall),
+              if (product.hasValue)
+                Text('يسأل عن: ${igProductName(product.value)}${c.adId == null ? '' : '  •  من إعلان'}',
+                    overflow: TextOverflow.ellipsis, style: t.bodySmall),
             ]),
           ),
           IconButton(
@@ -479,6 +482,7 @@ class _ContactDialogState extends ConsumerState<_ContactDialog> {
   late final _wa = TextEditingController(text: widget.contact.whatsapp ?? '');
   late bool _waOk = widget.contact.whatsappOptIn;
   late bool _out = widget.contact.optedOut;
+  late String? _product = widget.contact.product;
   bool _busy = false;
   String? _error;
 
@@ -508,9 +512,11 @@ class _ContactDialogState extends ConsumerState<_ContactDialog> {
             whatsapp: wa.isEmpty ? null : wa,
             whatsappOptIn: _waOk,
             optedOut: _out,
+            product: _product,
           );
       ref.invalidate(igInboxProvider);
       ref.invalidate(igContactProvider(widget.contact.id));
+      ref.invalidate(igProductProvider(widget.contact.id));
       if (mounted) Navigator.of(context).pop();
     } on AdminFailure catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -529,6 +535,18 @@ class _ContactDialogState extends ConsumerState<_ContactDialog> {
         width: 420,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Wrap(spacing: NSpace.sm, runSpacing: NSpace.sm, children: [
+                for (final (v, label) in [(null, 'تحديد تلقائي'), for (final e in igProducts.entries) (e.key, e.value)])
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: _product == v,
+                    onSelected: (_) => setState(() => _product = v),
+                  ),
+              ]),
+            ),
+            const SizedBox(height: NSpace.md),
             TextField(
               controller: _tags,
               decoration: const InputDecoration(labelText: 'الوسوم', helperText: 'افصل بينها بفاصلة'),

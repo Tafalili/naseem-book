@@ -14,6 +14,10 @@ const igWindow = Duration(hours: 23, minutes: 30);
 const igMaxBytes = 1000;
 int igBytes(String text) => utf8.encode(text.trim()).length;
 
+/// The two books advertised on Instagram.
+const igProducts = {'kids': 'كتاب نسيم', 'friends': 'كتاب الصديقات'};
+String igProductName(String? p) => igProducts[p] ?? 'غير معروف';
+
 class IgContact {
   const IgContact({
     required this.id,
@@ -25,6 +29,7 @@ class IgContact {
     required this.whatsapp,
     required this.whatsappOptIn,
     required this.adId,
+    required this.product,
     required this.lastInboundAt,
     required this.lastBody,
     required this.lastIsMine,
@@ -34,6 +39,9 @@ class IgContact {
 
   final String id;
   final String? username, displayName, notes, whatsapp, adId, lastBody;
+
+  /// Book chosen by hand, null when left to the automatic guess.
+  final String? product;
   final List<String> tags;
   final bool optedOut, whatsappOptIn, lastIsMine, lastHasAttachment;
   final DateTime? lastInboundAt, lastAt;
@@ -64,6 +72,7 @@ class IgContact {
         whatsapp: j['whatsapp'] as String?,
         whatsappOptIn: j['whatsapp_opt_in'] == true,
         adId: j['source_ad_id'] as String?,
+        product: j['product'] as String?,
         lastInboundAt: _dt(j['last_inbound_at']),
         lastBody: j['last_body'] as String?,
         lastIsMine: j['last_direction'] == 'out',
@@ -150,9 +159,19 @@ class IgBroadcast {
 }
 
 class IgFollowup {
-  const IgFollowup({required this.enabled, required this.mode, required this.a, required this.b, required this.pauseReason});
-  final bool enabled;
-  final String mode, a, b;
+  const IgFollowup({
+    required this.enabled,
+    required this.mode,
+    required this.a,
+    required this.b,
+    required this.friendsOn,
+    required this.friends,
+    required this.askOn,
+    required this.ask,
+    required this.pauseReason,
+  });
+  final bool enabled, friendsOn, askOn;
+  final String mode, a, b, friends, ask;
   final String? pauseReason;
 
   factory IgFollowup.fromJson(Map<String, dynamic> j) => IgFollowup(
@@ -160,12 +179,17 @@ class IgFollowup {
         mode: j['mode'] as String,
         a: j['body_a'] as String,
         b: j['body_b'] as String,
+        friendsOn: j['friends_on'] == true,
+        friends: j['body_friends'] as String,
+        askOn: j['ask_on'] == true,
+        ask: j['body_ask'] as String,
         pauseReason: j['pause_reason'] as String?,
       );
 }
 
 typedef IgFollowupStat = ({String variant, int sent, int failed, int replied, int phones});
-typedef IgFollowupNext = ({String id, String name, DateTime dueAt});
+typedef IgFollowupNext = ({String id, String name, DateTime dueAt, String? product});
+typedef IgAdSource = ({String id, String? product, int contacts});
 
 class IgRepository {
   IgRepository(this._db);
@@ -294,12 +318,48 @@ class IgRepository {
     final rows = await _db.from('ig_followup_candidates').select().order('due_at');
     return [
       for (final r in rows)
-        (id: r['igsid'] as String, name: _igName(r), dueAt: DateTime.parse(r['due_at'] as String).toLocal()),
+        (
+          id: r['igsid'] as String,
+          name: _igName(r),
+          dueAt: DateTime.parse(r['due_at'] as String).toLocal(),
+          product: r['product'] as String?,
+        ),
     ];
   }
 
-  Future<void> saveFollowup({required bool enabled, required String mode, required String a, required String b}) async {
+  /// The book this customer asked about: chosen by hand, or guessed from the ad and the messages.
+  Future<String?> product(String id) async => await _db.rpc('ig_product', params: {'p_igsid': id}) as String?;
+
+  Future<List<IgAdSource>> adSources() async {
+    final rows = await _db.from('ig_ad_sources').select().order('last_at', ascending: false);
+    return [
+      for (final r in rows)
+        (id: r['ad_id'] as String, product: r['product'] as String?, contacts: r['contacts'] as int),
+    ];
+  }
+
+  Future<void> setAdProduct(String adId, String product) async {
     try {
+      await _db.rpc('ig_ad_set_product', params: {'p_ad': adId, 'p_product': product});
+    } catch (_) {
+      throw const AdminFailure('تعذّر الحفظ. حاول مجدداً.');
+    }
+  }
+
+  Future<void> saveFollowup({
+    required bool enabled,
+    required String mode,
+    required String a,
+    required String b,
+    required bool friendsOn,
+    required String friends,
+    required bool askOn,
+    required String ask,
+  }) async {
+    try {
+      // The switch comes last, so nothing is sent with the old texts.
+      await _db.rpc('ig_followup_save_products',
+          params: {'p_friends_on': friendsOn, 'p_friends': friends, 'p_ask_on': askOn, 'p_ask': ask});
       await _db.rpc('ig_followup_save', params: {'p_enabled': enabled, 'p_mode': mode, 'p_a': a, 'p_b': b});
     } catch (_) {
       throw const AdminFailure('تعذّر الحفظ. حاول مجدداً.');
@@ -324,6 +384,7 @@ class IgRepository {
     required String? whatsapp,
     required bool whatsappOptIn,
     required bool optedOut,
+    required String? product,
   }) async {
     try {
       await _db.from('ig_contacts').update({
@@ -332,6 +393,7 @@ class IgRepository {
         'whatsapp': whatsapp,
         'whatsapp_opt_in': whatsappOptIn && whatsapp != null,
         'opted_out': optedOut,
+        'product': product,
       }).eq('igsid', id);
     } on PostgrestException {
       throw const AdminFailure('تعذّر الحفظ. حاول مجدداً.');
@@ -389,6 +451,14 @@ final igFollowupStatsProvider = FutureProvider.autoDispose<List<IgFollowupStat>>
 final igFollowupNextProvider = FutureProvider.autoDispose<List<IgFollowupNext>>((ref) {
   _refreshEvery(ref, const Duration(seconds: 30));
   return ref.watch(igRepositoryProvider).followupNext();
+});
+
+final igAdSourcesProvider =
+    FutureProvider.autoDispose<List<IgAdSource>>((ref) => ref.watch(igRepositoryProvider).adSources());
+
+final igProductProvider = FutureProvider.autoDispose.family<String?, String>((ref, id) {
+  _refreshEvery(ref, const Duration(seconds: 30));
+  return ref.watch(igRepositoryProvider).product(id);
 });
 
 final igThreadProvider = FutureProvider.autoDispose.family<List<IgMessage>, String>((ref, id) {
