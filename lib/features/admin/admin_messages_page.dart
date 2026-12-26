@@ -118,6 +118,11 @@ class _AdminMessagesPageState extends ConsumerState<AdminMessagesPage> {
         Row(children: [
           Expanded(child: Text('رسائل إنستغرام', style: t.headlineSmall)),
           IconButton(
+            tooltip: 'إرسال جماعي',
+            onPressed: () => context.go(AdminRoutes.broadcast),
+            icon: const Icon(Icons.campaign_outlined),
+          ),
+          IconButton(
             tooltip: 'تحديث',
             onPressed: () => ref.invalidate(igInboxProvider(_limit)),
             icon: const Icon(Icons.refresh_rounded),

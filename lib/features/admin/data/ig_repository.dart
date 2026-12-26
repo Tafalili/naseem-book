@@ -90,6 +90,62 @@ class IgMessage {
       );
 }
 
+/// Someone a broadcast may reach right now.
+class IgEligible {
+  const IgEligible({required this.id, required this.title, required this.tags, required this.closesAt});
+  final String id, title;
+  final List<String> tags;
+  final DateTime closesAt;
+
+  factory IgEligible.fromJson(Map<String, dynamic> j) => IgEligible(
+        id: j['igsid'] as String,
+        title: _igName(j),
+        tags: ((j['tags'] as List?) ?? const []).whereType<String>().toList(),
+        closesAt: DateTime.parse(j['window_closes_at'] as String).toLocal(),
+      );
+}
+
+String _igName(Map? j) {
+  final name = '${j?['display_name'] ?? ''}', user = '${j?['username'] ?? ''}';
+  if (name.isNotEmpty) return name;
+  return user.isNotEmpty ? '@$user' : 'مستخدم إنستغرام';
+}
+
+class IgBroadcast {
+  const IgBroadcast({
+    required this.id,
+    required this.body,
+    required this.status,
+    required this.pauseReason,
+    required this.at,
+    required this.recipients,
+  });
+  final String id, body, status;
+  final String? pauseReason;
+  final DateTime at;
+  final List<({String id, String name, String status, String? error})> recipients;
+
+  int count(String s) => recipients.where((r) => r.status == s).length;
+  bool get active => status == 'sending' || status == 'queued' || status == 'paused';
+
+  factory IgBroadcast.fromJson(Map<String, dynamic> j) => IgBroadcast(
+        id: j['id'] as String,
+        body: j['body'] as String,
+        status: j['status'] as String,
+        pauseReason: j['pause_reason'] as String?,
+        at: DateTime.parse((j['queued_at'] ?? j['created_at']) as String).toLocal(),
+        recipients: [
+          for (final r in ((j['ig_broadcast_recipients'] as List?) ?? const []).whereType<Map>())
+            (
+              id: '${r['igsid']}',
+              name: _igName(r['ig_contacts'] as Map?),
+              status: '${r['status']}',
+              error: r['error'] as String?,
+            ),
+        ],
+      );
+}
+
 class IgRepository {
   IgRepository(this._db);
   final SupabaseClient _db;
@@ -155,6 +211,56 @@ class IgRepository {
 
   static const _unsure = 'لم يصل تأكيد الإرسال. تحقّق من المحادثة بعد دقيقة قبل إعادة الإرسال.';
 
+  Future<List<IgEligible>> eligible() async {
+    final rows = await _db.from('ig_eligible_contacts').select().order('last_inbound_at', ascending: false);
+    return rows.map(IgEligible.fromJson).toList();
+  }
+
+  Future<List<IgBroadcast>> broadcasts() async {
+    final rows = await _db
+        .from('ig_broadcasts')
+        .select('id,body,status,pause_reason,queued_at,created_at,'
+            'ig_broadcast_recipients(igsid,status,error,ig_contacts(username,display_name))')
+        .neq('status', 'draft')
+        .order('created_at', ascending: false)
+        .limit(20);
+    return rows.map(IgBroadcast.fromJson).toList();
+  }
+
+  /// [id] identifies this broadcast: repeating the call with it never sends twice.
+  Future<int> startBroadcast(String id, String body, List<String> recipients) async {
+    try {
+      final n = await _db.rpc('ig_broadcast_start', params: {
+        'p_id': id,
+        'p_name': 'إرسال ${DateTime.now().toIso8601String().substring(0, 16)}',
+        'p_body': body,
+        'p_recipients': recipients,
+      });
+      return n as int;
+    } on PostgrestException catch (e) {
+      throw AdminFailure(switch (e.message) {
+        'busy' => 'يوجد إرسال لم ينتهِ. أوقفه أو انتظر اكتماله.',
+        'no_recipients' => 'انتهت مهلة كل المحددين. حدّث القائمة.',
+        'bad_text' => 'النص فارغ أو أطول من الحد المسموح.',
+        'forbidden' => 'لا تملك صلاحية الإرسال.',
+        _ => 'تعذّر بدء الإرسال. حاول مجدداً.',
+      });
+    } catch (_) {
+      throw const AdminFailure('لم يصل تأكيد. اضغط إرسال مرة أخرى، ولن تُكرَّر الرسالة على أحد.');
+    }
+  }
+
+  Future<void> stopBroadcast(String id) => _broadcastAction('ig_broadcast_stop', id);
+  Future<void> resumeBroadcast(String id) => _broadcastAction('ig_broadcast_resume', id);
+
+  Future<void> _broadcastAction(String fn, String id) async {
+    try {
+      await _db.rpc(fn, params: {'p_id': id});
+    } catch (_) {
+      throw const AdminFailure('تعذّر تنفيذ الطلب. حاول مجدداً.');
+    }
+  }
+
   Future<void> saveContact(
     String id, {
     required List<String> tags,
@@ -201,6 +307,16 @@ final igSearchProvider =
 final igContactProvider = FutureProvider.autoDispose.family<IgContact?, String>((ref, id) {
   _refreshEvery(ref, const Duration(seconds: 30));
   return ref.watch(igRepositoryProvider).contact(id);
+});
+
+final igEligibleProvider = FutureProvider.autoDispose<List<IgEligible>>((ref) {
+  _refreshEvery(ref, const Duration(seconds: 30));
+  return ref.watch(igRepositoryProvider).eligible();
+});
+
+final igBroadcastsProvider = FutureProvider.autoDispose<List<IgBroadcast>>((ref) {
+  _refreshEvery(ref, const Duration(seconds: 5));
+  return ref.watch(igRepositoryProvider).broadcasts();
 });
 
 final igThreadProvider = FutureProvider.autoDispose.family<List<IgMessage>, String>((ref, id) {
