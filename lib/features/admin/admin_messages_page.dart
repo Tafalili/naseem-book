@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,6 +24,24 @@ class AdminMessagesPage extends ConsumerStatefulWidget {
 class _AdminMessagesPageState extends ConsumerState<AdminMessagesPage> {
   _Show _show = _Show.all;
   String _query = '';
+  String _searched = ''; // the query sent to the server, after a pause in typing
+  int _limit = igInboxStep;
+  List<IgContact>? _last; // kept on screen while more is loading
+  Timer? _typing;
+
+  @override
+  void dispose() {
+    _typing?.cancel();
+    super.dispose();
+  }
+
+  void _onQuery(String v) {
+    setState(() => _query = v);
+    _typing?.cancel();
+    _typing = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) setState(() => _searched = v.trim());
+    });
+  }
 
   bool _matches(IgContact c) {
     final inTab = switch (_show) {
@@ -39,40 +59,55 @@ class _AdminMessagesPageState extends ConsumerState<AdminMessagesPage> {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final id = widget.contactId;
-    final inbox = ref.watch(igInboxProvider);
+    final inbox = ref.watch(igInboxProvider(_limit));
+    if (inbox.hasValue) _last = inbox.requireValue;
+    final loaded = _last;
 
-    return inbox.when(
-      skipError: inbox.hasValue,
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (_, _) => Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('تعذّر تحميل الرسائل.'),
-          TextButton(onPressed: () => ref.invalidate(igInboxProvider), child: const Text('إعادة المحاولة')),
-        ]),
-      ),
-      data: (all) {
-        final selected = all.where((c) => c.id == id).firstOrNull;
-        final thread = selected == null
-            ? Center(child: Text(id == null ? 'اختر محادثة لعرضها.' : 'المحادثة غير موجودة.'))
-            : _Thread(key: ValueKey(selected.id), contact: selected, showBack: !wide);
-        if (!wide) return id == null ? _list(all, id) : thread;
-        return Row(children: [
-          SizedBox(width: 360, child: _list(all, id)),
-          const VerticalDivider(width: 1, color: NColors.line),
-          Expanded(child: thread),
-        ]);
-      },
-    );
+    if (loaded == null) {
+      return inbox.hasError
+          ? Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Text('تعذّر تحميل الرسائل.'),
+                TextButton(
+                    onPressed: () => ref.invalidate(igInboxProvider(_limit)), child: const Text('إعادة المحاولة')),
+              ]),
+            )
+          : const Center(child: CircularProgressIndicator());
+    }
+
+    final found = _searched.isEmpty ? null : ref.watch(igSearchProvider(_searched));
+    final known = {for (final c in loaded) c.id};
+    final all = [...loaded, ...?found?.value?.where((c) => !known.contains(c.id))];
+    var selected = all.where((c) => c.id == id).firstOrNull;
+    // Opened from a link or an old search: load that conversation alone.
+    final single = id != null && selected == null ? ref.watch(igContactProvider(id)) : null;
+    selected ??= single?.value;
+
+    final thread = selected == null
+        ? Center(
+            child: single?.isLoading ?? false
+                ? const CircularProgressIndicator()
+                : Text(id == null ? 'اختر محادثة لعرضها.' : 'المحادثة غير موجودة.'))
+        : _Thread(key: ValueKey(selected.id), contact: selected, showBack: !wide);
+    final list = _list(all, id, loaded: loaded.length, loading: inbox.isLoading, searching: found?.isLoading ?? false);
+    if (!wide) return id == null ? list : thread;
+    return Row(children: [
+      SizedBox(width: 360, child: list),
+      const VerticalDivider(width: 1, color: NColors.line),
+      Expanded(child: thread),
+    ]);
   }
 
-  Widget _list(List<IgContact> all, String? selectedId) {
+  Widget _list(List<IgContact> all, String? selectedId,
+      {required int loaded, required bool loading, required bool searching}) {
     final t = Theme.of(context).textTheme;
     final rows = all.where(_matches).toList();
     final open = all.where((c) => c.windowLeft != null && !c.optedOut).length;
     final out = all.where((c) => c.optedOut).length;
+    final more = loaded >= _limit;
 
-    Widget chip(_Show s, String label, int n) => ChoiceChip(
-          label: Text('$label ($n)'),
+    Widget chip(_Show s, String label, int n, {bool plus = false}) => ChoiceChip(
+          label: Text('$label ($n${plus ? '+' : ''})'),
           selected: _show == s,
           onSelected: (_) => setState(() => _show = s),
         );
@@ -84,7 +119,7 @@ class _AdminMessagesPageState extends ConsumerState<AdminMessagesPage> {
           Expanded(child: Text('رسائل إنستغرام', style: t.headlineSmall)),
           IconButton(
             tooltip: 'تحديث',
-            onPressed: () => ref.invalidate(igInboxProvider),
+            onPressed: () => ref.invalidate(igInboxProvider(_limit)),
             icon: const Icon(Icons.refresh_rounded),
           ),
         ]),
@@ -94,16 +129,17 @@ class _AdminMessagesPageState extends ConsumerState<AdminMessagesPage> {
             prefixIcon: Icon(Icons.search_rounded),
             hintText: 'بحث بالاسم أو الوسم أو نص آخر رسالة',
           ),
-          onChanged: (v) => setState(() => _query = v),
+          onChanged: _onQuery,
         ),
         const SizedBox(height: NSpace.md),
         Wrap(spacing: NSpace.sm, runSpacing: NSpace.sm, children: [
-          chip(_Show.all, 'الكل', all.length),
+          chip(_Show.all, 'الكل', all.length, plus: more),
           chip(_Show.open, 'ضمن 24 ساعة', open),
           chip(_Show.optedOut, 'أوقفوا الرسائل', out),
         ]),
         const SizedBox(height: NSpace.md),
-        if (rows.isEmpty)
+        if (searching) const LinearProgressIndicator(),
+        if (rows.isEmpty && !searching)
           Padding(
             padding: const EdgeInsets.all(NSpace.xl),
             child: Text(
@@ -113,6 +149,17 @@ class _AdminMessagesPageState extends ConsumerState<AdminMessagesPage> {
             ),
           ),
         for (final c in rows) _ContactTile(contact: c, selected: c.id == selectedId),
+        if (more && _query.trim().isEmpty && _show == _Show.all)
+          Padding(
+            padding: const EdgeInsets.all(NSpace.md),
+            child: _limit < igInboxMax
+                ? OutlinedButton(
+                    onPressed: loading ? null : () => setState(() => _limit += igInboxStep),
+                    child: Text(loading ? 'جارٍ التحميل' : 'عرض محادثات أقدم'),
+                  )
+                : Text('هذه أحدث $igInboxMax محادثة. الأقدم منها يظهر بالبحث.',
+                    textAlign: TextAlign.center, style: t.bodySmall),
+          ),
       ],
     );
   }
@@ -293,6 +340,7 @@ class _ComposerState extends ConsumerState<_Composer> {
     });
     ref.invalidate(igThreadProvider(id));
     ref.invalidate(igInboxProvider);
+    ref.invalidate(igContactProvider(id));
   }
 
   @override
@@ -440,6 +488,7 @@ class _ContactDialogState extends ConsumerState<_ContactDialog> {
             optedOut: _out,
           );
       ref.invalidate(igInboxProvider);
+      ref.invalidate(igContactProvider(widget.contact.id));
       if (mounted) Navigator.of(context).pop();
     } on AdminFailure catch (e) {
       if (mounted) setState(() => _error = e.message);
