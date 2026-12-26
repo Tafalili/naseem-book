@@ -1,4 +1,5 @@
-// Sends the running broadcast, one customer at a time (called by run_ig_broadcast).
+// Sends the running broadcast, one customer at a time (called by run_ig_broadcast),
+// or the automatic follow-ups that are due (called by run_ig_followup, body {followup:true}).
 // Recipients come only from ig_broadcast_claim, which re-checks the 24-hour window and
 // opt-out before every send. A refusal that would hit everyone pauses the broadcast.
 // A send with no clear answer is marked failed and never repeated.
@@ -74,6 +75,35 @@ async function work(db: any, token: string) {
   console.log("broadcast run", id, "sent", sent, "failed", failed);
 }
 
+/** Automatic follow-ups: one per customer, reserved in the database before it is sent. */
+// deno-lint-ignore no-explicit-any
+async function followUp(db: any, token: string) {
+  const end = Date.now() + RUN_MS;
+  let sent = 0, failed = 0;
+  while (Date.now() < end) {
+    const { data, error } = await db.rpc("ig_followup_claim");
+    if (error) {
+      console.error("follow-up claim failed", error.code);
+      break;
+    }
+    const next = data?.[0];
+    if (!next) break;
+    const r = await send(token, next.igsid, next.body);
+    if (r.mid) sent++;
+    else failed++;
+    const { error: saveError } = await db.rpc("ig_followup_result", {
+      p_igsid: next.igsid, p_body: next.body, p_mid: r.mid, p_error: r.error, p_pause: r.pause,
+    });
+    if (saveError) {
+      console.error("follow-up result not saved", saveError.code); // reserved, so never sent again
+      break;
+    }
+    if (r.pause) break;
+    await new Promise((done) => setTimeout(done, GAP_MS));
+  }
+  console.log("follow-up run sent", sent, "failed", failed);
+}
+
 export async function handler(req: Request): Promise<Response> {
   if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -85,7 +115,8 @@ export async function handler(req: Request): Promise<Response> {
   if (!ok) return new Response("forbidden", { status: 403 });
   const token = Deno.env.get("IG_TOKEN")?.trim();
   if (!token) return Response.json({ error: "IG_TOKEN missing" }, { status: 503 });
-  const job = work(db, token).catch((e) => console.error("broadcast failed", (e as Error).name));
+  const body = await req.json().catch(() => ({}));
+  const job = (body?.followup === true ? followUp(db, token) : work(db, token)).catch((e) => console.error("broadcast failed", (e as Error).name));
   // deno-lint-ignore no-explicit-any
   (globalThis as any).EdgeRuntime?.waitUntil(job);
   return Response.json({ started: true }, { status: 202 });

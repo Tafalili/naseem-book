@@ -13,6 +13,7 @@ abstract final class AdminRoutes {
   static String order(String id) => '/admin/orders/$id';
   static const messages = '/admin/messages';
   static const broadcast = '/admin/messages/broadcast';
+  static const followup = '/admin/messages/followup';
   static String message(String id) => '/admin/messages/$id';
   static const templates = '/admin/templates';
   static const products = '/admin/products';

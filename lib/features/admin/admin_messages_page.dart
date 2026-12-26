@@ -10,7 +10,7 @@ import 'admin_shell.dart';
 import 'data/admin_repository.dart';
 import 'data/ig_repository.dart';
 
-enum _Show { all, open, optedOut }
+enum _Show { all, waiting, open, optedOut }
 
 /// Instagram inbox: conversations on one side, the open one on the other.
 class AdminMessagesPage extends ConsumerStatefulWidget {
@@ -43,9 +43,13 @@ class _AdminMessagesPageState extends ConsumerState<AdminMessagesPage> {
     });
   }
 
+  /// The customer wrote last and can still be answered.
+  static bool _waiting(IgContact c) => !c.lastIsMine && c.windowLeft != null;
+
   bool _matches(IgContact c) {
     final inTab = switch (_show) {
       _Show.all => true,
+      _Show.waiting => _waiting(c),
       _Show.open => c.windowLeft != null && !c.optedOut,
       _Show.optedOut => c.optedOut,
     };
@@ -124,13 +128,21 @@ class _AdminMessagesPageState extends ConsumerState<AdminMessagesPage> {
           ),
         ]),
         const SizedBox(height: NSpace.sm),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton(
-            onPressed: () => context.go(AdminRoutes.broadcast),
-            child: const Text('إرسال جماعي'),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton(
+              onPressed: () => context.go(AdminRoutes.broadcast),
+              child: const Text('إرسال جماعي'),
+            ),
           ),
-        ),
+          const SizedBox(width: NSpace.sm),
+          Expanded(
+            child: OutlinedButton(
+              onPressed: () => context.go(AdminRoutes.followup),
+              child: const Text('متابعة تلقائية'),
+            ),
+          ),
+        ]),
         const SizedBox(height: NSpace.sm),
         TextField(
           decoration: const InputDecoration(
@@ -142,6 +154,7 @@ class _AdminMessagesPageState extends ConsumerState<AdminMessagesPage> {
         const SizedBox(height: NSpace.md),
         Wrap(spacing: NSpace.sm, runSpacing: NSpace.sm, children: [
           chip(_Show.all, 'الكل', all.length, plus: more),
+          chip(_Show.waiting, 'ينتظرون ردك', all.where(_waiting).length),
           chip(_Show.open, 'ضمن 24 ساعة', open),
           chip(_Show.optedOut, 'أوقفوا الرسائل', out),
         ]),

@@ -149,6 +149,24 @@ class IgBroadcast {
       );
 }
 
+class IgFollowup {
+  const IgFollowup({required this.enabled, required this.mode, required this.a, required this.b, required this.pauseReason});
+  final bool enabled;
+  final String mode, a, b;
+  final String? pauseReason;
+
+  factory IgFollowup.fromJson(Map<String, dynamic> j) => IgFollowup(
+        enabled: j['enabled'] == true,
+        mode: j['mode'] as String,
+        a: j['body_a'] as String,
+        b: j['body_b'] as String,
+        pauseReason: j['pause_reason'] as String?,
+      );
+}
+
+typedef IgFollowupStat = ({String variant, int sent, int failed, int replied, int phones});
+typedef IgFollowupNext = ({String id, String name, DateTime dueAt});
+
 class IgRepository {
   IgRepository(this._db);
   final SupabaseClient _db;
@@ -255,6 +273,39 @@ class IgRepository {
     }
   }
 
+  Future<IgFollowup> followup() async =>
+      IgFollowup.fromJson(await _db.from('ig_followup_settings').select().single());
+
+  Future<List<IgFollowupStat>> followupStats() async {
+    final rows = await _db.from('ig_followup_stats').select().order('variant');
+    return [
+      for (final r in rows)
+        (
+          variant: r['variant'] as String,
+          sent: r['sent'] as int,
+          failed: r['failed'] as int,
+          replied: r['replied'] as int,
+          phones: r['phones'] as int,
+        ),
+    ];
+  }
+
+  Future<List<IgFollowupNext>> followupNext() async {
+    final rows = await _db.from('ig_followup_candidates').select().order('due_at');
+    return [
+      for (final r in rows)
+        (id: r['igsid'] as String, name: _igName(r), dueAt: DateTime.parse(r['due_at'] as String).toLocal()),
+    ];
+  }
+
+  Future<void> saveFollowup({required bool enabled, required String mode, required String a, required String b}) async {
+    try {
+      await _db.rpc('ig_followup_save', params: {'p_enabled': enabled, 'p_mode': mode, 'p_a': a, 'p_b': b});
+    } catch (_) {
+      throw const AdminFailure('تعذّر الحفظ. حاول مجدداً.');
+    }
+  }
+
   Future<void> stopBroadcast(String id) => _broadcastAction('ig_broadcast_stop', id);
   Future<void> resumeBroadcast(String id) => _broadcastAction('ig_broadcast_resume', id);
 
@@ -325,6 +376,19 @@ final igContactCountProvider =
 final igBroadcastsProvider = FutureProvider.autoDispose<List<IgBroadcast>>((ref) {
   _refreshEvery(ref, const Duration(seconds: 5));
   return ref.watch(igRepositoryProvider).broadcasts();
+});
+
+final igFollowupProvider =
+    FutureProvider.autoDispose<IgFollowup>((ref) => ref.watch(igRepositoryProvider).followup());
+
+final igFollowupStatsProvider = FutureProvider.autoDispose<List<IgFollowupStat>>((ref) {
+  _refreshEvery(ref, const Duration(seconds: 30));
+  return ref.watch(igRepositoryProvider).followupStats();
+});
+
+final igFollowupNextProvider = FutureProvider.autoDispose<List<IgFollowupNext>>((ref) {
+  _refreshEvery(ref, const Duration(seconds: 30));
+  return ref.watch(igRepositoryProvider).followupNext();
 });
 
 final igThreadProvider = FutureProvider.autoDispose.family<List<IgMessage>, String>((ref, id) {

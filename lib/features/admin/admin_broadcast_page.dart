@@ -326,7 +326,7 @@ class _BlockedList extends ConsumerWidget {
   }
 }
 
-String _reason(String? e) => switch (e) {
+String igReason(String? e) => switch (e) {
       null => '',
       'unknown' => 'لم يصل تأكيد. تحقّق من المحادثة',
       'not_eligible' => 'انتهت المهلة أو أوقف الرسائل',
@@ -373,7 +373,7 @@ class _HistoryCardState extends ConsumerState<_HistoryCard> {
     final label = switch (b.status) {
       'done' => 'اكتمل',
       'cancelled' => 'أُوقف',
-      'paused' => 'متوقف: ${_reason(b.pauseReason)}',
+      'paused' => 'متوقف: ${igReason(b.pauseReason)}',
       _ => 'جارٍ الإرسال',
     };
     final problems = b.recipients.where((r) => r.status == 'failed' || r.status == 'skipped').toList();
@@ -406,7 +406,7 @@ class _HistoryCardState extends ConsumerState<_HistoryCard> {
                   ListTile(
                     dense: true,
                     title: Text(r.name),
-                    subtitle: Text(_reason(r.error)),
+                    subtitle: Text(igReason(r.error)),
                     onTap: () => context.go(AdminRoutes.message(r.id)),
                   ),
               ],
