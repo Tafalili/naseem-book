@@ -2,6 +2,7 @@
 // storefront bundle stays small.
 import 'package:material_ui/material_ui.dart';
 
+import 'admin_broadcast_page.dart';
 import 'admin_messages_page.dart';
 import 'admin_order_page.dart';
 import 'admin_orders_page.dart';
@@ -14,6 +15,8 @@ Widget adminPage(String location, {String? orderId, String? contactId}) {
   final Widget child;
   if (orderId != null) {
     child = AdminOrderPage(id: orderId);
+  } else if (location == AdminRoutes.broadcast) {
+    child = const AdminBroadcastPage();
   } else if (location.startsWith(AdminRoutes.messages)) {
     child = AdminMessagesPage(contactId: contactId);
   } else if (location.startsWith(AdminRoutes.products)) {

@@ -89,6 +89,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             pageBuilder: (_, s) => NoTransitionPage(child: _AdminLoader(location: s.uri.path)),
           ),
           GoRoute(
+            path: 'messages/broadcast', // before messages/:id
+            pageBuilder: (_, s) => NoTransitionPage(child: _AdminLoader(location: s.uri.path)),
+          ),
+          GoRoute(
             path: 'messages/:id',
             pageBuilder: (_, s) =>
                 NoTransitionPage(child: _AdminLoader(location: s.uri.path, contactId: s.pathParameters['id'])),
