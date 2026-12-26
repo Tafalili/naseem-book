@@ -94,9 +94,28 @@ class IgRepository {
   IgRepository(this._db);
   final SupabaseClient _db;
 
-  Future<List<IgContact>> inbox() async {
-    final rows = await _db.from('ig_inbox').select().order('last_at', ascending: false, nullsFirst: false).limit(300);
+  Future<List<IgContact>> inbox(int limit) async {
+    final rows = await _db.from('ig_inbox').select().order('last_at', ascending: false, nullsFirst: false).limit(limit);
     return rows.map(IgContact.fromJson).toList();
+  }
+
+  /// Searches every conversation, not only the loaded ones.
+  Future<List<IgContact>> search(String query) async {
+    final q = query.replaceAll(RegExp(r'[%*,()"\\]'), ' ').trim();
+    if (q.isEmpty) return const [];
+    final like = '"*$q*"';
+    final rows = await _db
+        .from('ig_inbox')
+        .select()
+        .or('username.ilike.$like,display_name.ilike.$like,last_body.ilike.$like,whatsapp.ilike.$like')
+        .order('last_at', ascending: false, nullsFirst: false)
+        .limit(100);
+    return rows.map(IgContact.fromJson).toList();
+  }
+
+  Future<IgContact?> contact(String id) async {
+    final row = await _db.from('ig_inbox').select().eq('igsid', id).maybeSingle();
+    return row == null ? null : IgContact.fromJson(row);
   }
 
   /// The latest messages of a conversation, newest first.
@@ -165,10 +184,23 @@ void _refreshEvery(Ref ref, Duration every) {
   ref.onDispose(timer.cancel);
 }
 
-/// Refreshes itself while the messages page is open.
-final igInboxProvider = FutureProvider.autoDispose<List<IgContact>>((ref) {
+/// Conversations per step of "show older" (the server returns 1000 at most).
+const igInboxStep = 250;
+const igInboxMax = 1000;
+
+/// Newest conversations, by count. Refreshes itself while the messages page is open.
+final igInboxProvider = FutureProvider.autoDispose.family<List<IgContact>, int>((ref, limit) {
   _refreshEvery(ref, const Duration(seconds: 30));
-  return ref.watch(igRepositoryProvider).inbox();
+  return ref.watch(igRepositoryProvider).inbox(limit);
+});
+
+final igSearchProvider =
+    FutureProvider.autoDispose.family<List<IgContact>, String>((ref, q) => ref.watch(igRepositoryProvider).search(q));
+
+/// One conversation that is not in the loaded list.
+final igContactProvider = FutureProvider.autoDispose.family<IgContact?, String>((ref, id) {
+  _refreshEvery(ref, const Duration(seconds: 30));
+  return ref.watch(igRepositoryProvider).contact(id);
 });
 
 final igThreadProvider = FutureProvider.autoDispose.family<List<IgMessage>, String>((ref, id) {
