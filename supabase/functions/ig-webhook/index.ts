@@ -6,6 +6,10 @@
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 
 type Row = Record<string, unknown>;
+
+// Only this account's messages are stored (baby_naseem_book).
+const ACCOUNT = Deno.env.get("IG_ACCOUNT_ID") ?? "17841408407903416";
+
 export type Item =
   | { kind: "delete"; mid: string }
   | {
@@ -41,10 +45,11 @@ function when(ts: unknown): string {
 }
 
 /** Turns one webhook body into the rows to store. */
-export function parse(payload: Row): Item[] {
+export function parse(payload: Row, account = ""): Item[] {
   if (payload?.object !== "instagram") return [];
   const out: Item[] = [];
   for (const entry of (payload.entry as Row[] | undefined) ?? []) {
+    if (account && String(entry.id) !== account) continue; // another account of the same app
     const events = [
       ...((entry.messaging as Row[] | undefined) ?? []),
       ...((entry.changes as Row[] | undefined) ?? [])
@@ -127,7 +132,7 @@ export async function handler(req: Request): Promise<Response> {
 
   let items: Item[];
   try {
-    items = parse(JSON.parse(new TextDecoder().decode(raw)));
+    items = parse(JSON.parse(new TextDecoder().decode(raw)), ACCOUNT);
   } catch {
     return new Response("bad request", { status: 400 });
   }

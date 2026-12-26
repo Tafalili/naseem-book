@@ -260,6 +260,7 @@ class _Bubble extends StatelessWidget {
         'audio' => 'رسالة صوتية',
         'share' || 'ig_post' => 'منشور',
         'story_mention' => 'إشارة في قصة',
+        'story' => 'قصة',
         _ => 'مرفق',
       };
 
