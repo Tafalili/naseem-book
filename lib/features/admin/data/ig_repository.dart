@@ -92,16 +92,19 @@ class IgMessage {
 
 /// Someone a broadcast may reach right now.
 class IgEligible {
-  const IgEligible({required this.id, required this.title, required this.tags, required this.closesAt});
+  const IgEligible(
+      {required this.id, required this.title, required this.tags, required this.closesAt, required this.broadcastAt});
   final String id, title;
   final List<String> tags;
   final DateTime closesAt;
+  final DateTime? broadcastAt;
 
   factory IgEligible.fromJson(Map<String, dynamic> j) => IgEligible(
         id: j['igsid'] as String,
         title: _igName(j),
         tags: ((j['tags'] as List?) ?? const []).whereType<String>().toList(),
         closesAt: DateTime.parse(j['window_closes_at'] as String).toLocal(),
+        broadcastAt: IgContact._dt(j['last_broadcast_at']),
       );
 }
 
@@ -216,6 +219,8 @@ class IgRepository {
     return rows.map(IgEligible.fromJson).toList();
   }
 
+  Future<int> contactCount() => _db.from('ig_contacts').count(CountOption.exact);
+
   Future<List<IgBroadcast>> broadcasts() async {
     final rows = await _db
         .from('ig_broadcasts')
@@ -313,6 +318,9 @@ final igEligibleProvider = FutureProvider.autoDispose<List<IgEligible>>((ref) {
   _refreshEvery(ref, const Duration(seconds: 30));
   return ref.watch(igRepositoryProvider).eligible();
 });
+
+final igContactCountProvider =
+    FutureProvider.autoDispose<int>((ref) => ref.watch(igRepositoryProvider).contactCount());
 
 final igBroadcastsProvider = FutureProvider.autoDispose<List<IgBroadcast>>((ref) {
   _refreshEvery(ref, const Duration(seconds: 5));
