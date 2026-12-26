@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'admin_broadcast_page.dart';
+import 'admin_followup_page.dart';
 import 'admin_messages_page.dart';
 import 'admin_order_page.dart';
 import 'admin_orders_page.dart';
@@ -17,6 +18,8 @@ Widget adminPage(String location, {String? orderId, String? contactId}) {
     child = AdminOrderPage(id: orderId);
   } else if (location == AdminRoutes.broadcast) {
     child = const AdminBroadcastPage();
+  } else if (location == AdminRoutes.followup) {
+    child = const AdminFollowupPage();
   } else if (location.startsWith(AdminRoutes.messages)) {
     child = AdminMessagesPage(contactId: contactId);
   } else if (location.startsWith(AdminRoutes.products)) {
