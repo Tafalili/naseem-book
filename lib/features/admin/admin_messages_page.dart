@@ -219,7 +219,7 @@ class _Thread extends ConsumerWidget {
           ),
           if (hasUser)
             IconButton(
-              tooltip: 'الرد من إنستغرام',
+              tooltip: 'فتح في إنستغرام',
               onPressed: () => web.window.open('https://ig.me/m/${Uri.encodeComponent(c.username!)}', '_blank'),
               icon: const Icon(Icons.open_in_new_rounded),
             ),
@@ -246,7 +246,103 @@ class _Thread extends ConsumerWidget {
                 ),
         ),
       ),
+      const Divider(height: 1, color: NColors.line),
+      _Composer(contact: c),
     ]);
+  }
+}
+
+/// Reply box. Enter adds a line; only the button sends.
+class _Composer extends ConsumerStatefulWidget {
+  const _Composer({required this.contact});
+  final IgContact contact;
+  @override
+  ConsumerState<_Composer> createState() => _ComposerState();
+}
+
+class _ComposerState extends ConsumerState<_Composer> {
+  final _text = TextEditingController();
+  bool _sending = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final id = widget.contact.id;
+    final body = _text.text.trim();
+    if (_sending || body.isEmpty) return;
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    String? error;
+    try {
+      await ref.read(igRepositoryProvider).send(id, body);
+    } on AdminFailure catch (e) {
+      error = e.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      _sending = false;
+      _error = error;
+      if (error == null) _text.clear();
+    });
+    ref.invalidate(igThreadProvider(id));
+    ref.invalidate(igInboxProvider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final open = widget.contact.windowLeft != null;
+    final used = igBytes(_text.text);
+    final tooLong = used > igMaxBytes;
+    final note = _error ??
+        (!open
+            ? 'انتهت مهلة 24 ساعة. يمكن الرد بعد أن يراسلك الزبون من جديد.'
+            : tooLong
+                ? 'الرد أطول من الحد المسموح في إنستغرام. اختصره أو أرسله على دفعتين.'
+                : widget.contact.optedOut
+                    ? 'هذا الزبون أوقف الرسائل الجماعية. الرد هنا فردي.'
+                    : null);
+
+    return Container(
+      color: NColors.surface,
+      padding: const EdgeInsets.all(NSpace.md),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        if (note != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: NSpace.sm),
+            child: Text(note,
+                style: t.bodySmall?.copyWith(color: _error != null || tooLong ? NColors.danger : NColors.inkMuted)),
+          ),
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Expanded(
+            child: TextField(
+              controller: _text,
+              enabled: open && !_sending,
+              minLines: 1,
+              maxLines: 5,
+              keyboardType: TextInputType.multiline,
+              decoration: const InputDecoration(hintText: 'اكتب ردك'),
+              onChanged: (_) => setState(() => _error = null),
+            ),
+          ),
+          const SizedBox(width: NSpace.sm),
+          IconButton.filled(
+            tooltip: 'إرسال',
+            onPressed: open && !_sending && !tooLong && used > 0 ? _send : null,
+            icon: _sending
+                ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.send_rounded),
+          ),
+        ]),
+      ]),
+    );
   }
 }
 

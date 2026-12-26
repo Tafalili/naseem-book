@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -8,6 +9,10 @@ import 'admin_repository.dart';
 /// Instagram only lets a business write to someone within 24 hours of their
 /// last message. Same margin as the `ig_eligible_contacts` view.
 const igWindow = Duration(hours: 23, minutes: 30);
+
+/// Longest text Instagram accepts, in UTF-8 bytes (about 500 Arabic letters).
+const igMaxBytes = 1000;
+int igBytes(String text) => utf8.encode(text.trim()).length;
 
 class IgContact {
   const IgContact({
@@ -104,6 +109,32 @@ class IgRepository {
         .limit(200);
     return rows.map(IgMessage.fromJson).toList();
   }
+
+  /// Sends one reply. Never retried here: a lost answer may still mean "sent".
+  Future<void> send(String id, String text) async {
+    try {
+      await _db.functions.invoke('ig-send', body: {'igsid': id, 'text': text});
+    } on FunctionException catch (e) {
+      final d = e.details is Map ? e.details as Map : const {};
+      throw AdminFailure(switch (d['error']) {
+        'empty' => 'اكتب الرد أولاً.',
+        'too_long' => 'الرد أطول من الحد المسموح في إنستغرام.',
+        'window_closed' => 'انتهت مهلة 24 ساعة. يمكن الرد بعد أن يراسلك الزبون من جديد.',
+        'forbidden' => 'لا تملك صلاحية الإرسال. سجّل الدخول من جديد.',
+        'token' => 'رمز الربط مع إنستغرام غير صالح أو مفقود.',
+        'permission' => 'إنستغرام رفض الإرسال: صلاحية التطبيق غير كافية (${d['code']}).',
+        'unavailable' => 'هذا الحساب لا يستقبل الرسائل حالياً.',
+        'rate_limited' => 'محاولات كثيرة. انتظر قليلاً ثم حاول مجدداً.',
+        'rejected' => 'إنستغرام رفض الرسالة (${d['code']}).',
+        'not_found' => 'المحادثة غير موجودة.',
+        _ => _unsure,
+      });
+    } catch (_) {
+      throw const AdminFailure(_unsure);
+    }
+  }
+
+  static const _unsure = 'لم يصل تأكيد الإرسال. تحقّق من المحادثة بعد دقيقة قبل إعادة الإرسال.';
 
   Future<void> saveContact(
     String id, {
