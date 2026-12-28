@@ -240,7 +240,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> {
           ),
         );
     if (code != null) {
-      MetaPixel.purchase(value: quote == null || quote.hasUnpriced ? 0 : quote.total, items: books.length + shopItems.length);
+      MetaPixel.purchase(orderCode: code, value: quote == null || quote.hasUnpriced ? 0 : quote.total, items: books.length + shopItems.length);
     }
     if (code != null && mounted) context.go(Routes.order(code));
   }

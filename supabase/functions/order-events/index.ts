@@ -82,8 +82,57 @@ Deno.serve(async (req) => {
   if (event === "status") {
     result.push = await notifyCustomer(db, cfg, o);
   }
+  if (event === "created") {
+    result.meta = await sendMetaPurchase(o);
+  }
   return Response.json(result);
 });
+
+// Meta Conversions API: server-side Purchase for each new order, deduplicated against the
+// browser pixel's Purchase through the shared event_id (= order code). Needs the
+// META_CAPI_TOKEN secret; optional META_PIXEL_ID and META_TEST_EVENT_CODE (Events Manager > Test events).
+const sha256 = async (v: string) => {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+};
+
+async function sendMetaPurchase(o: Order): Promise<string> {
+  const token = Deno.env.get("META_CAPI_TOKEN");
+  if (!token) return "skipped: META_CAPI_TOKEN not set";
+  const pixel = Deno.env.get("META_PIXEL_ID") ?? "2622859311567843";
+  try {
+    let phone = (o.phone ?? "").replace(/\D/g, "");
+    if (!phone.startsWith("964") && phone.startsWith("0")) phone = "964" + phone.slice(1);
+    const user: Record<string, string[]> = { country: [await sha256("iq")] };
+    if (phone) user.ph = [await sha256(phone)];
+    if (o.city) user.ct = [await sha256(o.city.trim().toLowerCase())];
+    const body: Record<string, unknown> = {
+      data: [{
+        event_name: "Purchase",
+        event_time: Math.floor(Date.now() / 1000),
+        event_id: o.order_code,
+        action_source: "website",
+        event_source_url: SITE_URL || undefined,
+        user_data: user,
+        custom_data: {
+          currency: "IQD",
+          value: o.total,
+          num_items: (o.book_count ?? 0) + (o.item_count ?? 0) || 1,
+          order_id: o.order_code,
+        },
+      }],
+    };
+    const test = Deno.env.get("META_TEST_EVENT_CODE");
+    if (test) body.test_event_code = test;
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${pixel}/events?access_token=${encodeURIComponent(token)}`,
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+    );
+    return res.ok ? "sent" : `failed: ${res.status} ${(await res.text()).slice(0, 200).replace(token, "***")}`;
+  } catch (e) {
+    return `failed: ${String(e).replace(token, "***")}`;
+  }
+}
 
 async function notifyOwner(
   db: ReturnType<typeof createClient>,
