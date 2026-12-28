@@ -36,6 +36,8 @@ abstract final class PrintSheet {
 
   /// Path inside a book's folder: the cover at the root, odd pages in
   /// `right/` and even pages in `left/` (the sides of the A4 sheets).
+  static const backFileName = '00_cover_back.jpg';
+
   static String fileName(PageTemplate t) => t.isCover
       ? '00_cover_front.jpg'
       : '${t.pageNumber.isOdd ? 'right' : 'left'}/p${t.pageNumber.toString().padLeft(2, '0')}_${t.pageNumber.isOdd ? 'right' : 'left'}.jpg';
@@ -207,6 +209,23 @@ Future<ui.Image> renderSheet(PrintBook pb, PageTemplate t) async {
   return out;
 }
 
+/// The back cover: its 200×287 mm design on A4 inside the same 5 mm white border as the front.
+Future<ui.Image> renderBackSheet(ui.Image design) async {
+  const k = PrintSheet.k;
+  final rec = ui.PictureRecorder();
+  final c = ui.Canvas(rec);
+  c.drawRect(const ui.Rect.fromLTWH(0, 0, PrintSheet.a4W + .0, PrintSheet.a4H + .0), ui.Paint()..color = const ui.Color(0xFFFFFFFF));
+  c.drawImageRect(
+      design,
+      ui.Rect.fromLTWH(0, 0, design.width + .0, design.height + .0),
+      ui.Rect.fromLTWH(PrintSheet.coverMargin + .0, PrintSheet.coverMargin + .0, BookGeometry.coverW * k, BookGeometry.coverH * k),
+      ui.Paint()..filterQuality = ui.FilterQuality.high);
+  final pic = rec.endRecording();
+  final out = await pic.toImage(PrintSheet.a4W, PrintSheet.a4H);
+  pic.dispose();
+  return out;
+}
+
 /// JPEG (quality 95) with 300 DPI written into the JFIF header.
 Future<Uint8List> encodeJpeg300(ui.Image img) async {
   final data = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!;
@@ -252,9 +271,16 @@ class PrintFilesMissing implements Exception {
 
 typedef PrintProgress = void Function(String stage, int done, int total);
 
+/// The package plus anything the admin should know before printing.
+class PrintResult {
+  PrintResult(this.bytes, this.warnings);
+  final Uint8List bytes;
+  final List<String> warnings;
+}
+
 /// Builds the print package of an order: one folder per book with the front
 /// cover and every page as A4 300 DPI JPEGs, plus a notes file.
-Future<Uint8List> buildPrintZip(AdminRepository repo, AdminOrder order, {required PrintProgress onProgress}) async {
+Future<PrintResult> buildPrintZip(AdminRepository repo, AdminOrder order, {required PrintProgress onProgress}) async {
   await LazyFonts.ensure();
   final archive = Archive();
   final notes = StringBuffer()
@@ -262,6 +288,9 @@ Future<Uint8List> buildPrintZip(AdminRepository repo, AdminOrder order, {require
     ..writeln('${order.row.city} · ${order.address}')
     ..writeln();
   final missing = <String>{};
+  final warnings = <String>[];
+  final backCache = <String, ui.Image?>{};
+  final backOf = <int, ui.Image?>{}; // book no -> back cover design
   final noDesign = <String>[]; // pages whose design is absent: would print blank
 
   // load everything first so the progress bar measures the drawing
@@ -305,6 +334,16 @@ Future<Uint8List> buildPrintZip(AdminRepository repo, AdminOrder order, {require
         noDesign.add('${t.isCover ? 'الغلاف' : 'الصفحة ${t.pageNumber}'}: تعذّر تحميل ملف الطباعة');
       }
     }
+    final slug = await repo.productSlug(b.productId);
+    if (!backCache.containsKey(slug)) {
+      ui.Image? back;
+      try {
+        final bp = await repo.backPrintPath(slug);
+        if (bp != null) back = await decodeImage(await repo.download('print-files', bp));
+      } catch (_) {}
+      backCache[slug] = back;
+    }
+    backOf[b.no] = backCache[slug];
     books.add(PrintBook(book: b, templates: templates, photos: photoCache, backgrounds: bgs));
   }
 
@@ -330,6 +369,17 @@ Future<Uint8List> buildPrintZip(AdminRepository repo, AdminOrder order, {require
     if (b.giftWrap) notes.writeln('تغليف هدية: نعم');
     notes.writeln();
 
+    final back = backOf[b.no];
+    if (back != null) {
+      final sheet = await renderBackSheet(back);
+      archive.add(ArchiveFile.bytes('$folder${PrintSheet.backFileName}', await encodeJpeg300(sheet))
+        ..compression = CompressionType.none);
+      sheet.dispose();
+    } else {
+      final w = 'الكتاب ${b.no}: بلا غلاف خلفي في الملف (إن كان له غلاف خلفي فارفعه باسم back.jpg من «ملفات الطباعة»)';
+      warnings.add(w);
+      missing.add(w);
+    }
     for (final t in pb.templates) {
       onProgress('رسم الكتاب ${b.no}: ${t.isCover ? 'الغلاف' : 'ص ${t.pageNumber}'}', done, total);
       final img = await renderSheet(pb, t);
@@ -365,11 +415,11 @@ Future<Uint8List> buildPrintZip(AdminRepository repo, AdminOrder order, {require
       ..writeAll(missing.map((m) => '• $m\n'));
   }
   archive.add(ArchiveFile.bytes('00_معلومات_الطلب.txt', utf8.encode(notes.toString())));
-  for (final im in {...photoCache.values, ...bgCache.values}) {
+  for (final im in {...photoCache.values, ...bgCache.values, ...backCache.values.whereType<ui.Image>()}) {
     im.dispose();
   }
   onProgress('ضغط الملف', total, total);
-  return Uint8List.fromList(ZipEncoder().encodeBytes(archive));
+  return PrintResult(Uint8List.fromList(ZipEncoder().encodeBytes(archive)), warnings);
 }
 
 String _safeName(String s) => s.replaceAll(RegExp(r'[\\/:*?"<>|]'), '').trim().replaceAll(RegExp(r'\s+'), '_');
