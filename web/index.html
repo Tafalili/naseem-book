@@ -68,18 +68,31 @@
       background: #6E9A8B; color: #fff; }
     @keyframes spin { to { transform: rotate(360deg); } }
   </style>
-  <!-- Meta Pixel. PageView on route changes is sent from the app (lib/core/analytics/meta_pixel.dart). -->
+  <!-- Meta Pixel. fbq is a queueing stub from the start; the real script is fetched only after
+       the app's first frame (or 10 s), so a blocked or slow facebook.net can never delay or break the site.
+       Route-change PageViews come from lib/core/analytics/meta_pixel.dart. -->
   <script>
     (function () {
       var PIXEL_ID = '2622859311567843';
-      if (!/^\d+$/.test(PIXEL_ID)) return;
-      !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-      n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
-      n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
-      t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
-      document,'script','https://connect.facebook.net/en_US/fbevents.js');
+      var n = window.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments); };
+      if (!window._fbq) window._fbq = n;
+      n.push = n; n.loaded = true; n.version = '2.0'; n.queue = [];
       fbq('init', PIXEL_ID);
-      fbq('track', 'PageView'); // first load; later route changes are sent from the app
+      fbq('track', 'PageView'); // first load
+      var injected = false;
+      function inject() {
+        if (injected) return;
+        injected = true;
+        try {
+          var t = document.createElement('script');
+          t.async = true;
+          t.src = 'https://connect.facebook.net/en_US/fbevents.js';
+          t.onerror = function () {};
+          document.head.appendChild(t);
+        } catch (_) {}
+      }
+      window.addEventListener('flutter-first-frame', function () { setTimeout(inject, 500); });
+      setTimeout(inject, 10000);
     })();
   </script>
   <noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=2622859311567843&ev=PageView&noscript=1"/></noscript>
@@ -127,6 +140,12 @@
         return parts.join(' | ') || Object.prototype.toString.call(x);
       }
       window.addEventListener('error', function (e) {
+        // A blocked third-party script (Meta Pixel, ad blockers) must never stop the site.
+        var t = e.target || e.srcElement;
+        if (t && t !== window) {
+          var u = t.src || t.href || '';
+          try { if (u && new URL(u, location.href).origin !== location.origin) return; } catch (_) {}
+        }
         note('تعذّر تحميل الموقع: ' + describe(e), true);
       }, true);
       window.naseemReportError = function (text) { note('تعذّر تحميل الموقع: ' + text, true); };
