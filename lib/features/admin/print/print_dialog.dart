@@ -25,6 +25,7 @@ class _PrintDialogState extends ConsumerState<_PrintDialog> {
   String? _error;
   List<String> _problems = const [];
   bool _finished = false;
+  List<String> _warnings = const [];
 
   @override
   void initState() {
@@ -34,7 +35,7 @@ class _PrintDialogState extends ConsumerState<_PrintDialog> {
 
   Future<void> _run() async {
     try {
-      final zip = await buildPrintZip(ref.read(adminRepositoryProvider), widget.order,
+      final res = await buildPrintZip(ref.read(adminRepositoryProvider), widget.order,
           onProgress: (s, d, t) {
         if (mounted) {
           setState(() {
@@ -44,8 +45,13 @@ class _PrintDialogState extends ConsumerState<_PrintDialog> {
           });
         }
       });
-      saveFile(zip, 'naseem_${widget.order.row.code}_print.zip', 'application/zip');
-      if (mounted) setState(() => _finished = true);
+      saveFile(res.bytes, 'naseem_${widget.order.row.code}_print.zip', 'application/zip');
+      if (mounted) {
+        setState(() {
+          _finished = true;
+          _warnings = res.warnings;
+        });
+      }
     } on PrintFilesMissing catch (e) {
       if (mounted) {
         setState(() {
@@ -81,8 +87,12 @@ class _PrintDialogState extends ConsumerState<_PrintDialog> {
             const Icon(Icons.check_circle_rounded, color: NColors.success, size: 40),
             const SizedBox(height: NSpace.sm),
             Text('تم تنزيل الملف. فيه ${books > 1 ? 'مجلد لكل كتاب، وفي كل مجلد ' : ''}'
-                'الغلاف وكل الصفحات على A4 بدقة 300، الصفحات الفردية في مجلد right والزوجية في مجلد left، مع ملف معلومات الطلب.',
+                'الغلاف الأمامي والخلفي وكل الصفحات على A4 بدقة 300، الصفحات الفردية في مجلد right والزوجية في مجلد left، مع ملف معلومات الطلب.',
                 style: t.bodyMedium),
+            for (final w in _warnings) ...[
+              const SizedBox(height: NSpace.xs),
+              Text('ملاحظة: $w', style: t.bodySmall),
+            ],
           ] else ...[
             LinearProgressIndicator(
               value: _total == 0 ? null : _done / _total,

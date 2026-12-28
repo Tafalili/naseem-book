@@ -14,9 +14,16 @@ Future<void> showPrintFilesDialog(BuildContext context, String slug) =>
 final _printTemplatesProvider = FutureProvider.autoDispose
     .family<List<PageTemplate>, String>((ref, slug) => ref.watch(adminRepositoryProvider).printTemplatesBySlug(slug));
 
-/// Page number a file name refers to: 0 = cover, null = unknown.
+final _backPathProvider = FutureProvider.autoDispose
+    .family<String?, String>((ref, slug) => ref.watch(adminRepositoryProvider).backPrintPath(slug));
+
+/// Page number of the back cover in [pageOfFile].
+const backCoverPage = -1;
+
+/// Page number a file name refers to: 0 = front cover, [backCoverPage] = back cover, null = unknown.
 int? pageOfFile(String name) {
   final n = name.toLowerCase();
+  if (RegExp(r'back|خلف|ظهر|ختام').hasMatch(n)) return backCoverPage;
   if (RegExp(r'cover|front|غلاف').hasMatch(n)) return 0;
   final m = RegExp(r'p\s*0*(\d{1,3})').firstMatch(n) ?? RegExp(r'^0*(\d{1,3})\b').firstMatch(n);
   return m == null ? null : int.parse(m.group(1)!);
@@ -46,10 +53,20 @@ class _PrintFilesDialogState extends ConsumerState<_PrintFilesDialog> {
     });
     for (final f in files) {
       final page = pageOfFile(f.name);
-      final t = page == null
+      final t = page == null || page == backCoverPage
           ? null
           : templates.where((t) => page == 0 ? t.isCover : (!t.isCover && t.pageNumber == page)).firstOrNull;
-      if (t == null) {
+      if (page == backCoverPage) {
+        if (f.size > 40 * 1024 * 1024) {
+          _problems.add('${f.name}: أكبر من 40 ميغابايت');
+        } else {
+          try {
+            await repo.uploadBackPrintFile(widget.slug, await blobBytes(f), f.type.isEmpty ? 'image/jpeg' : f.type);
+          } catch (_) {
+            _problems.add('${f.name}: تعذّر الرفع');
+          }
+        }
+      } else if (t == null) {
         _problems.add('${f.name}: لم أعرف أي صفحة هذه (سمِّ الملف p01.jpg … أو cover.jpg)');
       } else if (f.size > 40 * 1024 * 1024) {
         _problems.add('${f.name}: أكبر من 40 ميغابايت');
@@ -63,6 +80,7 @@ class _PrintFilesDialogState extends ConsumerState<_PrintFilesDialog> {
       if (mounted) setState(() => _done++);
     }
     ref.invalidate(_printTemplatesProvider(widget.slug));
+    ref.invalidate(_backPathProvider(widget.slug));
     if (mounted) setState(() => _busy = false);
   }
 
@@ -83,7 +101,7 @@ class _PrintFilesDialogState extends ConsumerState<_PrintFilesDialog> {
               Text(
                   'هذه ملفات التصميم بدقتها الكاملة، تُستخدم فقط لتجهيز ملفات الطباعة ولا يراها الزبائن. '
                   'سمِّ الملفات p01.jpg إلى p${(templates.length - 1).toString().padLeft(2, '0')}.jpg، '
-                  'والغلاف cover.jpg، واخترها كلها مرة واحدة.',
+                  'والغلاف الأمامي cover.jpg، والغلاف الخلفي back.jpg (إن وُجد)، واخترها كلها مرة واحدة.',
                   style: t.bodySmall),
               const SizedBox(height: NSpace.md),
               Text('مرفوع: $have من ${templates.length}', style: t.titleSmall),
@@ -96,6 +114,13 @@ class _PrintFilesDialogState extends ConsumerState<_PrintFilesDialog> {
                         size: 16, color: x.printPath != null ? NColors.success : NColors.inkMuted),
                     label: Text(x.isCover ? 'الغلاف' : '${x.pageNumber}'),
                   ),
+                Chip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: Icon(ref.watch(_backPathProvider(widget.slug)).value != null ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
+                      size: 16,
+                      color: ref.watch(_backPathProvider(widget.slug)).value != null ? NColors.success : NColors.inkMuted),
+                  label: const Text('الغلاف الخلفي'),
+                ),
               ]),
               if (_busy) ...[
                 const SizedBox(height: NSpace.md),

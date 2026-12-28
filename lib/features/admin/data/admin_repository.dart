@@ -651,6 +651,26 @@ class AdminRepository {
     }
   }
 
+  /// The back cover design of a product (print-files/slug/back-time.jpg), newest first.
+  Future<String?> backPrintPath(String slug) async {
+    final files = await _db.storage.from('print-files').list(path: slug);
+    final backs = files.map((f) => f.name).where((n) => n.startsWith('back-')).toList()..sort();
+    return backs.isEmpty ? null : '$slug/${backs.last}';
+  }
+
+  /// Uploads the back cover design (A4 content 200×287 mm at 300 DPI) and drops older ones.
+  Future<void> uploadBackPrintFile(String slug, Uint8List bytes, String contentType) async {
+    final old = await backPrintPath(slug);
+    final ext = contentType.contains('png') ? 'png' : 'jpg';
+    await _db.storage.from('print-files').uploadBinary('$slug/back-${DateTime.now().millisecondsSinceEpoch}.$ext', bytes,
+        fileOptions: FileOptions(contentType: contentType, upsert: false));
+    if (old != null) {
+      try {
+        await _db.storage.from('print-files').remove([old]);
+      } catch (_) {}
+    }
+  }
+
   // ---------- team (owner) ----------
   Future<List<TeamMember>> team() async {
     final rows = await _db.rpc('admin_list') as List;
