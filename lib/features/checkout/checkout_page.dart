@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -240,6 +242,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> {
           ),
         );
     if (code != null) {
+      unawaited(MetaPixel.serverPurchase(code));
       MetaPixel.purchase(orderCode: code, value: quote == null || quote.hasUnpriced ? 0 : quote.total, items: books.length + shopItems.length);
     }
     if (code != null && mounted) context.go(Routes.order(code));
