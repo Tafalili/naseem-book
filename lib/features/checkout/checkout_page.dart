@@ -212,7 +212,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> {
               Text('لا تغلقي الصفحة حتى يكتمل الإرسال.', textAlign: TextAlign.center, style: t.bodySmall),
             ] else
               FilledButton.icon(
-                onPressed: () => _submit(books, shopItems, quote),
+                onPressed: () => _submit(books, shopItems),
                 icon: const Icon(Icons.send_rounded),
                 label: const Text('إرسال الطلب'),
               ),
@@ -224,8 +224,10 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> {
     );
   }
 
-  Future<void> _submit(List<CartBook> books, List<CartShopItem> shopItems, OrderQuote quote) async {
+  Future<void> _submit(List<CartBook> books, List<CartShopItem> shopItems) async {
     if (!_form.currentState!.validate()) return;
+    final settings = ref.read(publicSettingsProvider).value;
+    final quote = settings == null ? null : quoteCart(books, settings, items: shopItems);
     final code = await ref.read(checkoutProvider.notifier).submit(
           books: books,
           items: shopItems,
@@ -238,7 +240,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> {
           ),
         );
     if (code != null) {
-      MetaPixel.purchase(value: quote.hasUnpriced ? 0 : quote.total, items: books.length + shopItems.length);
+      MetaPixel.purchase(value: quote == null || quote.hasUnpriced ? 0 : quote.total, items: books.length + shopItems.length);
     }
     if (code != null && mounted) context.go(Routes.order(code));
   }
