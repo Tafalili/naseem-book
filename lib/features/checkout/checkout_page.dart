@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/analytics/meta_pixel.dart';
 import '../../core/format/money.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/tokens.dart';
@@ -211,7 +212,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> {
               Text('لا تغلقي الصفحة حتى يكتمل الإرسال.', textAlign: TextAlign.center, style: t.bodySmall),
             ] else
               FilledButton.icon(
-                onPressed: () => _submit(books, shopItems),
+                onPressed: () => _submit(books, shopItems, quote),
                 icon: const Icon(Icons.send_rounded),
                 label: const Text('إرسال الطلب'),
               ),
@@ -223,7 +224,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> {
     );
   }
 
-  Future<void> _submit(List<CartBook> books, List<CartShopItem> shopItems) async {
+  Future<void> _submit(List<CartBook> books, List<CartShopItem> shopItems, OrderQuote quote) async {
     if (!_form.currentState!.validate()) return;
     final code = await ref.read(checkoutProvider.notifier).submit(
           books: books,
@@ -236,6 +237,9 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> {
             notes: _notes.text.trim(),
           ),
         );
+    if (code != null) {
+      MetaPixel.purchase(value: quote.hasUnpriced ? 0 : quote.total, items: books.length + shopItems.length);
+    }
     if (code != null && mounted) context.go(Routes.order(code));
   }
 }
