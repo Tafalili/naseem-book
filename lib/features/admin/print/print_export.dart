@@ -262,6 +262,7 @@ Future<Uint8List> buildPrintZip(AdminRepository repo, AdminOrder order, {require
     ..writeln('${order.row.city} · ${order.address}')
     ..writeln();
   final missing = <String>{};
+  final noDesign = <String>[]; // pages whose design is absent: would print blank
 
   // load everything first so the progress bar measures the drawing
   final tplCache = <String, List<PageTemplate>>{};
@@ -295,20 +296,19 @@ Future<Uint8List> buildPrintZip(AdminRepository repo, AdminOrder order, {require
         continue;
       }
       if (t.printPath == null) {
-        missing.add('${t.isCover ? 'الغلاف' : 'الصفحة ${t.pageNumber}'}: لا يوجد ملف طباعة (ارفعه من محرر القوالب)');
+        noDesign.add('${t.isCover ? 'الغلاف' : 'الصفحة ${t.pageNumber}'}: لا يوجد ملف طباعة (ارفعه من محرر القوالب)');
         continue;
       }
       try {
         bgs[t.id] = bgCache[t.id] = await decodeImage(await repo.download('print-files', t.printPath!));
       } catch (_) {
-        missing.add('${t.isCover ? 'الغلاف' : 'الصفحة ${t.pageNumber}'}: تعذّر تحميل ملف الطباعة');
+        noDesign.add('${t.isCover ? 'الغلاف' : 'الصفحة ${t.pageNumber}'}: تعذّر تحميل ملف الطباعة');
       }
     }
     books.add(PrintBook(book: b, templates: templates, photos: photoCache, backgrounds: bgs));
   }
 
   // Never hand out a package whose pages would print blank.
-  final noDesign = missing.where((m) => m.contains('ملف الطباعة')).toList();
   if (noDesign.isNotEmpty) {
     for (final im in {...photoCache.values, ...bgCache.values}) {
       im.dispose();
