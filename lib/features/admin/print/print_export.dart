@@ -34,9 +34,11 @@ abstract final class PrintSheet {
     return ui.Offset(x.toDouble(), (a4H - pageH).toDouble());
   }
 
+  /// Path inside a book's folder: the cover at the root, odd pages in
+  /// `right/` and even pages in `left/` (the sides of the A4 sheets).
   static String fileName(PageTemplate t) => t.isCover
       ? '00_cover_front.jpg'
-      : 'p${t.pageNumber.toString().padLeft(2, '0')}_${t.pageNumber.isOdd ? 'right' : 'left'}.jpg';
+      : '${t.pageNumber.isOdd ? 'right' : 'left'}/p${t.pageNumber.toString().padLeft(2, '0')}_${t.pageNumber.isOdd ? 'right' : 'left'}.jpg';
 }
 
 /// What one book needs to be drawn.
@@ -240,6 +242,14 @@ Future<ui.Image> decodeImage(Uint8List bytes) async {
   return frame.image;
 }
 
+/// Thrown instead of producing a package with blank pages.
+class PrintFilesMissing implements Exception {
+  PrintFilesMissing(this.problems);
+  final List<String> problems;
+  @override
+  String toString() => problems.join('\n');
+}
+
 typedef PrintProgress = void Function(String stage, int done, int total);
 
 /// Builds the print package of an order: one folder per book with the front
@@ -252,6 +262,7 @@ Future<Uint8List> buildPrintZip(AdminRepository repo, AdminOrder order, {require
     ..writeln('${order.row.city} · ${order.address}')
     ..writeln();
   final missing = <String>{};
+  final noDesign = <String>[]; // pages whose design is absent: would print blank
 
   // load everything first so the progress bar measures the drawing
   final tplCache = <String, List<PageTemplate>>{};
@@ -285,16 +296,24 @@ Future<Uint8List> buildPrintZip(AdminRepository repo, AdminOrder order, {require
         continue;
       }
       if (t.printPath == null) {
-        missing.add('${t.isCover ? 'الغلاف' : 'الصفحة ${t.pageNumber}'}: لا يوجد ملف طباعة (ارفعه من محرر القوالب)');
+        noDesign.add('${t.isCover ? 'الغلاف' : 'الصفحة ${t.pageNumber}'}: لا يوجد ملف طباعة (ارفعه من محرر القوالب)');
         continue;
       }
       try {
         bgs[t.id] = bgCache[t.id] = await decodeImage(await repo.download('print-files', t.printPath!));
       } catch (_) {
-        missing.add('${t.isCover ? 'الغلاف' : 'الصفحة ${t.pageNumber}'}: تعذّر تحميل ملف الطباعة');
+        noDesign.add('${t.isCover ? 'الغلاف' : 'الصفحة ${t.pageNumber}'}: تعذّر تحميل ملف الطباعة');
       }
     }
     books.add(PrintBook(book: b, templates: templates, photos: photoCache, backgrounds: bgs));
+  }
+
+  // Never hand out a package whose pages would print blank.
+  if (noDesign.isNotEmpty) {
+    for (final im in {...photoCache.values, ...bgCache.values}) {
+      im.dispose();
+    }
+    throw PrintFilesMissing(noDesign);
   }
 
   final total = books.fold(0, (n, b) => n + b.templates.length);

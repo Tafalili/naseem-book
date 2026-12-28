@@ -23,6 +23,7 @@ class _PrintDialogState extends ConsumerState<_PrintDialog> {
   String _stage = 'نجهّز الملفات…';
   int _done = 0, _total = 0;
   String? _error;
+  List<String> _problems = const [];
   bool _finished = false;
 
   @override
@@ -45,6 +46,14 @@ class _PrintDialogState extends ConsumerState<_PrintDialog> {
       });
       saveFile(zip, 'naseem_${widget.order.row.code}_print.zip', 'application/zip');
       if (mounted) setState(() => _finished = true);
+    } on PrintFilesMissing catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = 'لا يمكن تجهيز الملفات: تصاميم الطباعة الأصلية غير مرفوعة، وكانت الصفحات ستطبع بيضاء. '
+              'ارفعها من محرر القوالب ← «ملفات الطباعة» ثم أعد المحاولة.';
+          _problems = e.problems;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = 'تعذّر تجهيز ملفات الطباعة. تأكد من الإنترنت وحاول مجدداً.');
     }
@@ -60,12 +69,19 @@ class _PrintDialogState extends ConsumerState<_PrintDialog> {
         width: 420,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (_error != null)
-            Text(_error!, style: t.bodyMedium?.copyWith(color: NColors.danger))
+            ...[
+              Text(_error!, style: t.bodyMedium?.copyWith(color: NColors.danger)),
+              if (_problems.isNotEmpty) ...[
+                const SizedBox(height: NSpace.xs),
+                Text(_problems.take(6).join('\n') + (_problems.length > 6 ? '\n… و${_problems.length - 6} أخرى' : ''),
+                    style: t.bodySmall),
+              ],
+            ]
           else if (_finished) ...[
             const Icon(Icons.check_circle_rounded, color: NColors.success, size: 40),
             const SizedBox(height: NSpace.sm),
             Text('تم تنزيل الملف. فيه ${books > 1 ? 'مجلد لكل كتاب، وفي كل مجلد ' : ''}'
-                'الغلاف وكل الصفحات على A4 بدقة 300، جاهزة للطباعة على الوجهين، مع ملف معلومات الطلب.',
+                'الغلاف وكل الصفحات على A4 بدقة 300، الصفحات الفردية في مجلد right والزوجية في مجلد left، مع ملف معلومات الطلب.',
                 style: t.bodyMedium),
           ] else ...[
             LinearProgressIndicator(
