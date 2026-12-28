@@ -1,16 +1,39 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'core/analytics/meta_pixel.dart';
 import 'core/router/app_router.dart';
 import 'core/storage/web_storage.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/tokens.dart';
 
-class NaseemApp extends ConsumerWidget {
+class NaseemApp extends ConsumerStatefulWidget {
   const NaseemApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<NaseemApp> createState() => _NaseemAppState();
+}
+
+class _NaseemAppState extends ConsumerState<NaseemApp> {
+  // The first PageView is sent by the loader in web/index.html.
+  String? _lastPath;
+
+  @override
+  void initState() {
+    super.initState();
+    final router = ref.read(appRouterProvider);
+    void onRoute() {
+      final path = router.routeInformationProvider.value.uri.path;
+      if (path == _lastPath) return;
+      _lastPath = path;
+      MetaPixel.pageView();
+    }
+    _lastPath = router.routeInformationProvider.value.uri.path;
+    router.routerDelegate.addListener(onRoute);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return MaterialApp.router(
       title: 'كتاب نسيم',
       debugShowCheckedModeBanner: false,

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/analytics/meta_pixel.dart';
 import '../../core/format/money.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/tokens.dart';
@@ -225,6 +226,8 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> {
 
   Future<void> _submit(List<CartBook> books, List<CartShopItem> shopItems) async {
     if (!_form.currentState!.validate()) return;
+    final settings = ref.read(publicSettingsProvider).value;
+    final quote = settings == null ? null : quoteCart(books, settings, items: shopItems);
     final code = await ref.read(checkoutProvider.notifier).submit(
           books: books,
           items: shopItems,
@@ -236,6 +239,9 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> {
             notes: _notes.text.trim(),
           ),
         );
+    if (code != null) {
+      MetaPixel.purchase(value: quote == null || quote.hasUnpriced ? 0 : quote.total, items: books.length + shopItems.length);
+    }
     if (code != null && mounted) context.go(Routes.order(code));
   }
 }
