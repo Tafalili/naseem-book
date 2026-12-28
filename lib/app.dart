@@ -15,6 +15,7 @@ class NaseemApp extends ConsumerStatefulWidget {
 }
 
 class _NaseemAppState extends ConsumerState<NaseemApp> {
+  // The first PageView is sent by the loader in web/index.html.
   String? _lastPath;
 
   @override
@@ -27,8 +28,8 @@ class _NaseemAppState extends ConsumerState<NaseemApp> {
       _lastPath = path;
       MetaPixel.pageView();
     }
+    _lastPath = router.routeInformationProvider.value.uri.path;
     router.routerDelegate.addListener(onRoute);
-    onRoute();
   }
 
   @override
