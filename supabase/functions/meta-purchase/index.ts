@@ -27,11 +27,11 @@ Deno.serve(async (req) => {
   const auth = req.headers.get("authorization") ?? "";
   const url = Deno.env.get("SUPABASE_URL")!;
   const asUser = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, {
-    global: { headers: { authorization: auth } },
+    // Capital "A" is required: supabase-js 2.49 looks up this exact key, else getUser() finds no session.
+    global: { headers: { Authorization: auth } },
     auth: { persistSession: false },
   });
-  // Pass the token explicitly: without a stored session, getUser() ignores a lowercase header.
-  const { data: u } = await asUser.auth.getUser(auth.replace(/^Bearer\s+/i, ""));
+  const { data: u } = await asUser.auth.getUser();
   if (!u.user) return json({ error: "unauthorized" }, 401);
 
   let body: { order_code?: string; fbp?: string; fbc?: string; url?: string };
