@@ -30,7 +30,8 @@ Deno.serve(async (req) => {
     global: { headers: { authorization: auth } },
     auth: { persistSession: false },
   });
-  const { data: u } = await asUser.auth.getUser();
+  // Pass the token explicitly: without a stored session, getUser() ignores a lowercase header.
+  const { data: u } = await asUser.auth.getUser(auth.replace(/^Bearer\s+/i, ""));
   if (!u.user) return json({ error: "unauthorized" }, 401);
 
   let body: { order_code?: string; fbp?: string; fbc?: string; url?: string };

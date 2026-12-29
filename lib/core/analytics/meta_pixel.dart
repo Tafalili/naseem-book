@@ -29,7 +29,8 @@ abstract final class MetaPixel {
   static void purchase({required num value, required String orderCode, int items = 1}) => _fbq(
       'track', 'Purchase', {'value': value, 'currency': 'IQD', 'num_items': items}, {'eventID': orderCode});
 
-  static void initiateCheckout() => _fbq('track', 'InitiateCheckout', {'currency': 'IQD'});
+  static void initiateCheckout({required num value, int items = 1}) =>
+      _fbq('track', 'InitiateCheckout', {'value': value, 'currency': 'IQD', 'num_items': items});
 
   /// Conversions API: asks the meta-purchase Edge Function to report the order from the
   /// server, so it counts even when the browser blocks the pixel. Never throws.
