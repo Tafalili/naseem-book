@@ -47,6 +47,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> {
   final _address = TextEditingController();
   final _notes = TextEditingController();
   String? _city;
+  bool _checkoutTracked = false;
 
   @override
   void dispose() {
@@ -102,6 +103,10 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> {
     }
 
     final quote = quoteCart(books, settings.value!, items: shopItems);
+    if (!_checkoutTracked) {
+      _checkoutTracked = true; // once per visit, not on every rebuild
+      MetaPixel.initiateCheckout(value: quote.hasUnpriced ? 0 : quote.total, items: books.length + shopItems.length);
+    }
     final form = _formCard(context, books, shopItems);
     final summary = _SummaryCard(quote: quote, books: books, items: shopItems);
 
